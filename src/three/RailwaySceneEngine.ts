@@ -40,6 +40,36 @@ const _camTarget = new THREE.Vector3();
 const _desiredPos = new THREE.Vector3();
 const _currentLook = new THREE.Vector3();
 
+function disposeObjectResources(root: THREE.Object3D) {
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposedTextures = new Set<THREE.Texture>();
+
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      if (!material || disposedMaterials.has(material)) continue;
+      disposedMaterials.add(material);
+
+      // Train-specific side and cab textures are GPU resources too. Dispose
+      // them explicitly when a train model is replaced or the scene closes.
+      for (const value of Object.values(material)) {
+        if (value && typeof value === 'object' && (value as THREE.Texture).isTexture) {
+          const texture = value as THREE.Texture;
+          if (!disposedTextures.has(texture)) {
+            disposedTextures.add(texture);
+            texture.dispose();
+          }
+        }
+      }
+      material.dispose();
+    }
+  });
+}
+
 export class RailwaySceneEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
@@ -573,18 +603,7 @@ export class RailwaySceneEngine {
     const existing = this.trainHandles.get(train.id);
     if (existing) {
       this.scene.remove(existing.group);
-      existing.cabDashboardTex.dispose();
-      existing.group.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.geometry.dispose();
-          if (Array.isArray(m.material)) {
-            m.material.forEach((mat) => mat.dispose());
-          } else {
-            m.material.dispose();
-          }
-        }
-      });
+      disposeObjectResources(existing.group);
     }
     const handle = buildLocomotiveAndTrain(
       train.locoModel,
@@ -957,6 +976,8 @@ export class RailwaySceneEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.cleanupEvents();
+    disposeObjectResources(this.scene);
+    this.scene.environment?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
