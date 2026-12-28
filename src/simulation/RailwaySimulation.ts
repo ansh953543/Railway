@@ -340,7 +340,15 @@ export class RailwaySimulation {
       } else {
         train.z = 260;
         train.nextStopIndex = 0;
-        train.timetable.forEach((s) => (s.departed = false));
+        train.timetable.forEach((stop) => {
+          stop.departed = false;
+          stop.actualArrivalMin = undefined;
+          stop.actualDepartureMin = undefined;
+        });
+        train.dwellRemainingSec = 0;
+        train.currentStationId = null;
+        train.doorsOpen = false;
+        train.delayMinutes = 0;
         train.status = 'RUNNING';
       }
     } else if (train.z < minBound) {
@@ -351,7 +359,15 @@ export class RailwaySimulation {
       } else {
         train.z = CORRIDOR_LENGTH - 260;
         train.nextStopIndex = 0;
-        train.timetable.forEach((s) => (s.departed = false));
+        train.timetable.forEach((stop) => {
+          stop.departed = false;
+          stop.actualArrivalMin = undefined;
+          stop.actualDepartureMin = undefined;
+        });
+        train.dwellRemainingSec = 0;
+        train.currentStationId = null;
+        train.doorsOpen = false;
+        train.delayMinutes = 0;
         train.status = 'RUNNING';
       }
     }
