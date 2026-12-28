@@ -3,11 +3,11 @@ import WebSocket from 'ws';
 
 const endpoint = process.argv[2] || 'ws://127.0.0.1:4173/ws';
 
-function waitForMessage(socket, predicate, timeoutMs = 5000) {
+function waitForMessage(socket, predicate, label = 'expected message', timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       socket.off('message', onMessage);
-      reject(new Error('Timed out waiting for expected multiplayer message'));
+      reject(new Error('Timed out waiting for ' + label));
     }, timeoutMs);
     const onMessage = (raw) => {
       let message;
@@ -31,7 +31,7 @@ async function connectClient(name, role) {
     socket.once('open', resolve);
     socket.once('error', reject);
   });
-  const welcome = waitForMessage(socket, (message) => message.type === 'welcome');
+  const welcome = waitForMessage(socket, (message) => message.type === 'welcome', 'first client welcome');
   socket.send(JSON.stringify({
     type: 'join',
     roomId: 'CI-MULTIPLAYER',
@@ -51,8 +51,8 @@ try {
     second.once('error', reject);
   });
 
-  const welcomeSecond = waitForMessage(second, (message) => message.type === 'welcome');
-  const twoPlayers = waitForMessage(first, (message) => message.type === 'players' && message.players.length === 2);
+  const welcomeSecond = waitForMessage(second, (message) => message.type === 'welcome', 'second client welcome');
+  const twoPlayers = waitForMessage(first, (message) => message.type === 'players' && message.players.length === 2, 'two-player presence update');
   second.send(JSON.stringify({
     type: 'join',
     roomId: 'CI-MULTIPLAYER',
@@ -60,14 +60,15 @@ try {
   }));
   await Promise.all([welcomeSecond, twoPlayers]);
 
-  const chat = waitForMessage(second, (message) => message.type === 'chat' && message.message.text === 'multiplayer smoke test');
+  const chat = waitForMessage(second, (message) => message.type === 'chat' && message.message.text === 'multiplayer smoke test', 'chat broadcast');
   first.send(JSON.stringify({ type: 'chat', text: 'multiplayer smoke test', channel: 'CORRIDOR', timestampSimMin: 510 }));
   await chat;
 
   const authoritativeState = waitForMessage(
     second,
     (message) => message.type === 'snapshot' &&
-      message.snapshot.trains.some((train) => train.id === 't-12951' && train.throttleNotch === 3)
+      message.snapshot.trains.some((train) => train.id === 't-12951' && train.throttleNotch === 3),
+    'authoritative train control snapshot'
   );
   first.send(JSON.stringify({
     type: 'train_control',
@@ -78,11 +79,11 @@ try {
   }));
   await authoritativeState;
 
-  const weather = waitForMessage(second, (message) => message.type === 'weather' && message.weather === 'rain');
+  const weather = waitForMessage(second, (message) => message.type === 'weather' && message.weather === 'rain', 'weather broadcast');
   first.send(JSON.stringify({ type: 'weather', weather: 'rain' }));
   await weather;
 
-  const hold = waitForMessage(second, (message) => message.type === 'global_hold' && message.hold === true);
+  const hold = waitForMessage(second, (message) => message.type === 'global_hold' && message.hold === true, 'global hold broadcast');
   first.send(JSON.stringify({ type: 'global_hold', hold: true }));
   await hold;
 
