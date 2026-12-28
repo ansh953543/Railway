@@ -79,6 +79,15 @@ function broadcast(room: RoomState, payload: unknown, exclude?: WebSocket) {
   }
 }
 
+const CAREER_ROLES = new Set(['loco_pilot', 'station_master', 'guard', 'tte', 'ops_manager']);
+const CONTROL_ROLES = new Set(['station_master', 'ops_manager']);
+
+function denyAction(ws: WebSocket, action: string, reason: string) {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'action_denied', action, reason }));
+  }
+}
+
 function releaseLocoControl(room: RoomState, trainId: string, exceptPlayerId?: string) {
   const stillAssigned = Array.from(room.players.values()).some(
     (player) => player.id !== exceptPlayerId && player.role === 'loco_pilot' && player.trainId === trainId
@@ -149,7 +158,7 @@ async function startServer() {
           const player: RoomPlayer = {
             id: playerId,
             name: String(msg.player?.name || 'Rail Crew').slice(0, 28),
-            role: String(msg.player?.role || 'loco_pilot'),
+            role: CAREER_ROLES.has(String(msg.player?.role || 'loco_pilot')) ? String(msg.player?.role || 'loco_pilot') : 'loco_pilot',
             stationId: String(msg.player?.stationId || 'ndls'),
             trainId: String(msg.player?.trainId || 't-12951'),
             lastSeen: Date.now(),
@@ -184,7 +193,7 @@ async function startServer() {
           case 'presence': {
             const previousRole = self.role;
             const previousTrainId = self.trainId;
-            if (msg.player?.role) self.role = String(msg.player.role);
+            if (msg.player?.role && CAREER_ROLES.has(String(msg.player.role))) self.role = String(msg.player.role);
             if (msg.player?.stationId) self.stationId = String(msg.player.stationId);
             if (msg.player?.trainId) self.trainId = String(msg.player.trainId);
 
@@ -216,6 +225,10 @@ async function startServer() {
           }
 
           case 'signal_override': {
+            if (!CONTROL_ROLES.has(self.role)) {
+              denyAction(ws, 'signal_override', 'Only Station Masters and Operations Managers can change signals.');
+              break;
+            }
             const signalId = String(msg.signalId || '');
             const override = msg.override;
             if (!['auto', 'hold_red', 'force_green'].includes(override)) break;
@@ -230,6 +243,10 @@ async function startServer() {
           }
 
           case 'platform_assign':
+            if (!CONTROL_ROLES.has(self.role)) {
+              denyAction(ws, 'platform_assign', 'Only Station Masters and Operations Managers can assign platforms.');
+              break;
+            }
             activeRoom.simulation.assignPlatform(String(msg.trainId), String(msg.stationId), Number(msg.platformNumber));
             broadcast(
               activeRoom,
@@ -245,6 +262,10 @@ async function startServer() {
             break;
 
           case 'announcement': {
+            if (!CONTROL_ROLES.has(self.role)) {
+              denyAction(ws, 'announcement', 'Only Station Masters and Operations Managers can make station announcements.');
+              break;
+            }
             const stationId = String(msg.stationId || '');
             const text = String(msg.text || '').trim().slice(0, 200);
             if (!text) break;
@@ -264,6 +285,28 @@ async function startServer() {
             const trainId = String(msg.trainId || '');
             const train = activeRoom.simulation.trains.find((item) => item.id === trainId);
             if (!train) break;
+
+            const locoKeys = [
+              'throttleNotch', 'brakePercent', 'emergencyBrake', 'reverser',
+              'headlightOn', 'wipersOn', 'pantographUp', 'sanderOn', 'doorsOpen',
+            ];
+            const hasLocoControl = locoKeys.some((key) => msg[key] !== undefined);
+            const hasGuardControl = msg.guardReady !== undefined;
+            const hasStationControl = msg.heldByControl !== undefined;
+
+            if (hasLocoControl && (self.role !== 'loco_pilot' || self.trainId !== trainId)) {
+              denyAction(ws, 'train_control', 'Loco Pilot controls are limited to the train assigned to that Loco Pilot.');
+              break;
+            }
+            if (hasGuardControl && (self.role !== 'guard' || self.trainId !== trainId)) {
+              denyAction(ws, 'guard_dispatch', 'Only the assigned Guard can confirm departure readiness for this train.');
+              break;
+            }
+            if (hasStationControl && !CONTROL_ROLES.has(self.role)) {
+              denyAction(ws, 'train_hold', 'Only Station Masters and Operations Managers can hold or release trains.');
+              break;
+            }
+
             const patch: Record<string, unknown> = {};
             if (typeof msg.throttleNotch === 'number') {
               train.throttleNotch = Math.max(0, Math.min(8, Math.round(msg.throttleNotch)));
@@ -281,12 +324,24 @@ async function startServer() {
               train.isPlayerControlled = true;
             }
             if (msg.reverser === 1 || msg.reverser === 0 || msg.reverser === -1) {
+              if (Math.abs(train.speedMps) > 1 && msg.reverser !== train.reverser) {
+                denyAction(ws, 'reverser', 'Bring the train to a stop before changing direction.');
+                break;
+              }
               train.reverser = msg.reverser;
               patch.reverser = train.reverser;
               train.isPlayerControlled = true;
             }
             for (const key of ['headlightOn', 'wipersOn', 'pantographUp', 'sanderOn', 'doorsOpen'] as const) {
               if (typeof msg[key] === 'boolean') {
+                if (key === 'doorsOpen' && msg[key] && Math.abs(train.speedMps) > 0.55) {
+                  denyAction(ws, 'doors', 'The train must be stopped before its doors can be opened.');
+                  break;
+                }
+                if (key === 'pantographUp' && msg[key] && LOCO_SPECS[train.locoModel].type === 'Diesel') {
+                  denyAction(ws, 'pantograph', 'This diesel locomotive does not use an overhead electric pantograph.');
+                  break;
+                }
                 train[key] = msg[key];
                 patch[key] = msg[key];
                 if (key !== 'doorsOpen') train.isPlayerControlled = true;
@@ -297,32 +352,69 @@ async function startServer() {
               patch.heldByControl = train.heldByControl;
             }
             if (msg.guardReady === true) {
-              if (!activeRoom.simulation.dispatchFromGuard(trainId)) break;
+              if (!activeRoom.simulation.dispatchFromGuard(trainId)) {
+                denyAction(ws, 'guard_dispatch', 'Dispatch refused: complete the checklist, close the doors and stop at a station.');
+                break;
+              }
               patch.guardReady = true;
+            } else if (msg.guardReady === false) {
+              train.guardReady = false;
+              patch.guardReady = false;
             }
             broadcast(activeRoom, { type: 'train_control', trainId, patch, actor: self.name }, ws);
             break;
           }
-
           case 'train_sync':
             // Client-authored positions are deliberately ignored. Train
             // movement is calculated by the room simulation on the server.
             break;
 
-          case 'guard_checklist':
-            activeRoom.simulation.updateGuardChecklist(String(msg.trainId), msg.patch || {});
+          case 'guard_checklist': {
+            const trainId = String(msg.trainId || '');
+            if (self.role !== 'guard' || self.trainId !== trainId) {
+              denyAction(ws, 'guard_checklist', 'Only the assigned Guard can update this train readiness checklist.');
+              break;
+            }
+            const source = msg.patch || {};
+            const patch = {
+              brakesTested: typeof source.brakesTested === 'boolean' ? source.brakesTested : undefined,
+              doorsClosed: typeof source.doorsClosed === 'boolean' ? source.doorsClosed : undefined,
+              tailLampLit: typeof source.tailLampLit === 'boolean' ? source.tailLampLit : undefined,
+              lineClearConfirmed: typeof source.lineClearConfirmed === 'boolean' ? source.lineClearConfirmed : undefined,
+              boardingComplete: typeof source.boardingComplete === 'boolean' ? source.boardingComplete : undefined,
+            };
+            activeRoom.simulation.updateGuardChecklist(trainId, patch);
             break;
+          }
 
           case 'tte_action':
+            if (self.role !== 'tte') {
+              denyAction(ws, 'tte_action', 'Only the TTE career can inspect passenger tickets.');
+              break;
+            }
+            if (!['verify', 'fine', 'upgrade'].includes(msg.action)) break;
             activeRoom.simulation.inspectPassenger(String(msg.passengerId), msg.action);
             break;
 
           case 'tte_enquiry':
+            if (self.role !== 'tte') {
+              denyAction(ws, 'tte_enquiry', 'Only the TTE career can answer passenger enquiries.');
+              break;
+            }
             activeRoom.simulation.answerPassengerEnquiry(String(msg.passengerId));
             break;
 
           case 'loco_model': {
-            const train = activeRoom.simulation.trains.find((item) => item.id === String(msg.trainId));
+            if (self.role !== 'loco_pilot') {
+              denyAction(ws, 'loco_model', 'Only a Loco Pilot can change the locomotive assigned to their duty.');
+              break;
+            }
+            const trainId = String(msg.trainId || '');
+            if (self.trainId !== trainId) {
+              denyAction(ws, 'loco_model', 'You can only change the locomotive assigned to your duty.');
+              break;
+            }
+            const train = activeRoom.simulation.trains.find((item) => item.id === trainId);
             const model = msg.model as keyof typeof LOCO_SPECS;
             if (train && Object.prototype.hasOwnProperty.call(LOCO_SPECS, model)) {
               train.locoModel = model;
@@ -348,18 +440,30 @@ async function startServer() {
           }
 
           case 'time_scale':
+            if (self.role !== 'ops_manager') {
+              denyAction(ws, 'time_scale', 'Only the Operations Manager can change simulation time scale.');
+              break;
+            }
             if (typeof msg.timeScale === 'number') {
               activeRoom.simulation.timeScale = Math.max(0.25, Math.min(8, msg.timeScale));
             }
             break;
 
           case 'set_sim_time':
+            if (self.role !== 'ops_manager') {
+              denyAction(ws, 'set_sim_time', 'Only the Operations Manager can change the simulation clock.');
+              break;
+            }
             if (typeof msg.simTimeMinutes === 'number') {
               activeRoom.simulation.simTimeMinutes = Math.max(0, Math.min(1439.99, msg.simTimeMinutes));
             }
             break;
 
           case 'weather':
+            if (self.role !== 'ops_manager') {
+              denyAction(ws, 'weather', 'Only the Operations Manager can change corridor weather.');
+              break;
+            }
             if (!['clear', 'rain', 'fog', 'storm'].includes(msg.weather)) break;
             activeRoom.weather = msg.weather;
             activeRoom.simulation.weather = msg.weather;
@@ -367,6 +471,10 @@ async function startServer() {
             break;
 
           case 'global_hold':
+            if (self.role !== 'ops_manager') {
+              denyAction(ws, 'global_hold', 'Only the Operations Manager can trigger or restore a corridor-wide hold.');
+              break;
+            }
             activeRoom.globalHold = Boolean(msg.hold);
             activeRoom.simulation.globalHold = activeRoom.globalHold;
             broadcast(
