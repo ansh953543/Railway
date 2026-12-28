@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { CoachStyle, LocomotiveModel } from '../types/railway';
 
+function createSeededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
 function setupTexture(
   canvas: HTMLCanvasElement,
   anisotropy: number,
@@ -78,42 +86,77 @@ export function createGrassTerrainTexture(anisotropy: number): THREE.CanvasTextu
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
+  const random = createSeededRandom(72193);
 
-  // Warm muted North Indian Indo-Gangetic plain base (earthy olive/ochre)
-  ctx.fillStyle = '#6f734b';
+  // Natural North Indian field colours. Avoid the hard 6x6 checkerboard that
+  // made the old terrain look like a tiled procedural demo.
+  ctx.fillStyle = '#747957';
   ctx.fillRect(0, 0, size, size);
+  const palette = ['#69764a', '#7b784e', '#897e58', '#5e6a43', '#92835b', '#58633d', '#756b4b', '#81805a'];
 
-  // Patchwork agricultural fields (wheat, fallow soil, mustard, paddy)
-  const palette = ['#6c7848', '#7d7849', '#8a7e56', '#5e6b3f', '#928154', '#58643a', '#73654a'];
-  for (let r = 0; r < 6; r++) {
-    for (let col = 0; col < 6; col++) {
-      const fx = col * (size / 6);
-      const fy = r * (size / 6);
-      const fw = size / 6;
-      const fh = size / 6;
-      ctx.fillStyle = palette[(r * 7 + col * 3) % palette.length];
-      ctx.fillRect(fx, fy, fw, fh);
-
-      // Furrow lines
-      ctx.fillStyle = 'rgba(40, 35, 22, 0.08)';
-      const horiz = (r + col) % 2 === 0;
-      for (let k = 0; k < fw; k += 6) {
-        if (horiz) ctx.fillRect(fx, fy + k, fw, 2);
-        else ctx.fillRect(fx + k, fy, 2, fh);
-      }
-
-      // Earthen irrigation bund borders
-      ctx.strokeStyle = 'rgba(116, 98, 72, 0.45)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(fx + 1, fy + 1, fw - 2, fh - 2);
+  for (let field = 0; field < 22; field += 1) {
+    const cx = random() * size;
+    const cy = random() * size;
+    const rx = 34 + random() * 78;
+    const ry = 28 + random() * 74;
+    const points = 9 + Math.floor(random() * 5);
+    const phase = random() * Math.PI * 2;
+    ctx.beginPath();
+    for (let p = 0; p < points; p += 1) {
+      const angle = phase + (p / points) * Math.PI * 2;
+      const irregular = 0.78 + random() * 0.42;
+      const x = cx + Math.cos(angle) * rx * irregular;
+      const y = cy + Math.sin(angle) * ry * irregular;
+      if (p === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     }
+    ctx.closePath();
+    ctx.fillStyle = palette[Math.floor(random() * palette.length)];
+    ctx.globalAlpha = 0.28 + random() * 0.2;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Curved furrows clipped to each irregular field patch.
+    ctx.save();
+    ctx.clip();
+    const horizontal = random() > 0.5;
+    ctx.strokeStyle = 'rgba(43, 39, 25, 0.12)';
+    ctx.lineWidth = 1.5;
+    for (let line = -size; line < size * 2; line += 11 + random() * 7) {
+      ctx.beginPath();
+      if (horizontal) {
+        ctx.moveTo(line, cy - size);
+        ctx.quadraticCurveTo(line + 18, cy, line - 7, cy + size);
+      } else {
+        ctx.moveTo(cx - size, line);
+        ctx.quadraticCurveTo(cx, line + 16, cx + size, line - 8);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Soft field edges, not rigid rectangular borders.
+    ctx.strokeStyle = 'rgba(190, 173, 124, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
   }
 
-  // Organic fine soil grain
-  for (let i = 0; i < 6500; i++) {
-    const v = Math.random() > 0.5 ? 255 : 30;
-    ctx.fillStyle = `rgba(${v},${v - 10},${v - 20},0.06)`;
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  // Fine soil grain and sparse dry-grass marks add texture without a noisy
+  // high-contrast repeating pattern.
+  for (let i = 0; i < 12500; i += 1) {
+    const shade = random() > 0.5 ? 255 : 24;
+    ctx.fillStyle = `rgba(${shade}, ${Math.max(0, shade - 12)}, ${Math.max(0, shade - 28)}, ${0.025 + random() * 0.045})`;
+    ctx.fillRect(random() * size, random() * size, 1 + random() * 2, 1 + random() * 2);
+  }
+  for (let i = 0; i < 1900; i += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    ctx.strokeStyle = random() > 0.5 ? 'rgba(45, 67, 35, 0.24)' : 'rgba(180, 158, 91, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (random() - 0.5) * 3, y - 2 - random() * 4);
+    ctx.stroke();
   }
 
   return setupTexture(c, anisotropy, 16, 40, true);
@@ -523,46 +566,94 @@ export function createBuildingFacadeTexture(
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
+  const seed = [...baseHex].reduce((value, char) => value + char.charCodeAt(0), isHeritage ? 901 : 401);
+  const random = createSeededRandom(seed);
+
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
 
-  // Horizontal masonry courses & floor cornices
+  // Subtle plaster/masonry variation and floor bands.
   for (let y = 0; y < size; y += 84) {
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
-    ctx.fillRect(0, y, size, 6);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(0, y + 6, size, 4);
-  }
-
-  for (let r = 0; r < 6; r++) {
-    for (let col = 0; col < 5; col++) {
-      const wx = 26 + col * 96;
-      const wy = 22 + r * 84;
-      const lit = Math.random() > 0.62;
-
-      // Arched window top for heritage Indian architecture
-      ctx.fillStyle = lit ? windowHex : '#1b2430';
-      if (isHeritage) {
-        ctx.beginPath();
-        ctx.arc(wx + 24, wy + 20, 24, Math.PI, 0);
-        ctx.lineTo(wx + 48, wy + 52);
-        ctx.lineTo(wx, wy + 52);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.fillRect(wx, wy + 8, 52, 38);
-      }
-
-      // Concrete sunshade chajja above each window
-      ctx.fillStyle = 'rgba(30, 25, 22, 0.35)';
-      ctx.fillRect(wx - 6, wy + 2, 64, 5);
+    ctx.fillStyle = 'rgba(35, 31, 25, 0.10)';
+    ctx.fillRect(0, y, size, 3);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fillRect(0, y + 4, size, 2);
+    for (let x = (y / 84) % 2 === 0 ? 0 : 32; x < size; x += 64) {
+      ctx.fillStyle = 'rgba(35, 31, 25, 0.055)';
+      ctx.fillRect(x, y + 3, 1, 78);
     }
   }
 
-  // Dust/rain streaks
-  for (let i = 0; i < 40; i++) {
-    ctx.fillStyle = 'rgba(42,35,28,0.06)';
-    ctx.fillRect(Math.random() * size, 0, 4 + Math.random() * 14, size);
+  // Irregular rain and dust weathering.
+  for (let i = 0; i < 54; i += 1) {
+    const x = random() * size;
+    const width = 2 + random() * 12;
+    const stain = ctx.createLinearGradient(x, 0, x + width, 0);
+    stain.addColorStop(0, 'rgba(38, 34, 28, 0)');
+    stain.addColorStop(0.5, `rgba(38, 34, 28, ${0.025 + random() * 0.055})`);
+    stain.addColorStop(1, 'rgba(38, 34, 28, 0)');
+    ctx.fillStyle = stain;
+    ctx.fillRect(x, random() * 18, width, size);
+  }
+
+  const cols = 4;
+  const rows = 5;
+  const cellW = 118;
+  const cellH = 91;
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      if (random() < 0.09) continue;
+      const wx = 20 + col * cellW + (random() - 0.5) * 12;
+      const wy = 15 + row * cellH + (random() - 0.5) * 8;
+      const ww = 45 + random() * 12;
+      const wh = 39 + random() * 9;
+      const lit = random() > 0.72;
+
+      // Recessed dark frame and reflective glass.
+      ctx.fillStyle = 'rgba(20, 24, 28, 0.55)';
+      ctx.fillRect(wx - 4, wy - 4, ww + 8, wh + 9);
+      const glass = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+      glass.addColorStop(0, lit ? '#8d8060' : '#111c27');
+      glass.addColorStop(0.38, lit ? '#d1b77f' : '#233b4c');
+      glass.addColorStop(1, lit ? '#655c49' : '#0b141d');
+      ctx.fillStyle = glass;
+
+      if (isHeritage) {
+        ctx.beginPath();
+        ctx.moveTo(wx, wy + 12);
+        ctx.quadraticCurveTo(wx + ww / 2, wy - 8, wx + ww, wy + 12);
+        ctx.lineTo(wx + ww, wy + wh);
+        ctx.lineTo(wx, wy + wh);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillRect(wx, wy, ww, wh);
+      }
+
+      // Window mullions, reflection and a shallow sill.
+      ctx.fillStyle = 'rgba(10, 17, 24, 0.78)';
+      ctx.fillRect(wx + ww * 0.48, wy + 2, 2, wh - 2);
+      ctx.fillRect(wx + 2, wy + wh * 0.56, ww - 4, 2);
+      ctx.fillStyle = 'rgba(220, 235, 244, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(wx + 4, wy + 4);
+      ctx.lineTo(wx + ww * 0.32, wy + 4);
+      ctx.lineTo(wx + 9, wy + wh - 5);
+      ctx.lineTo(wx + 3, wy + wh - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(30, 25, 22, 0.36)';
+      ctx.fillRect(wx - 7, wy + wh + 2, ww + 14, 5);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      ctx.fillRect(wx - 7, wy + wh + 2, ww + 14, 1);
+    }
+  }
+
+  // Fine surface grain and small chipped-paint marks.
+  for (let i = 0; i < 6500; i += 1) {
+    const shade = random() > 0.5 ? 255 : 18;
+    ctx.fillStyle = `rgba(${shade}, ${shade}, ${shade}, ${0.018 + random() * 0.035})`;
+    ctx.fillRect(random() * size, random() * size, 1 + random() * 2, 1 + random() * 2);
   }
 
   return setupTexture(c, anisotropy, 1, 1, true);
