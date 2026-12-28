@@ -265,6 +265,7 @@ export type NetworkClientMessage =
 export type NetworkServerMessage =
   | { type: 'welcome'; selfId: string; roomId: string; players: PlayerPresence[]; recentChat: RadioMessage[]; signalOverrides: Record<string, 'auto' | 'hold_red' | 'force_green'>; weather: WeatherMode; globalHold: boolean; snapshot: SimulationSnapshot }
   | { type: 'snapshot'; snapshot: SimulationSnapshot; serverTime: number }
+  | { type: 'action_denied'; action: string; reason: string }
   | { type: 'players'; players: PlayerPresence[] }
   | { type: 'chat'; message: RadioMessage }
   | { type: 'signal_override'; signalId: string; override: 'auto' | 'hold_red' | 'force_green'; actor: string }
