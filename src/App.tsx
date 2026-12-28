@@ -552,7 +552,7 @@ export default function App() {
     );
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0b1118]">
+    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#0b1118]">
       {/* Dedicated WebGL Mount Container (never re-created on React state updates) */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
