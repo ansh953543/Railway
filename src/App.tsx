@@ -411,7 +411,12 @@ export default function App() {
         : sig.manualOverride === 'hold_red'
         ? 'force_green'
         : 'auto';
-    sim.setSignalOverride(signalId, next);
+    const accepted = sim.setSignalOverride(signalId, next);
+    if (!accepted) {
+      setSnapshot(sim.getSnapshot());
+      showToast(`Signal ${sig.name} cannot be cleared: the protected block or approach is occupied.`);
+      return;
+    }
     audioRef.current?.playClick();
     netRef.current?.send({ type: 'signal_override', signalId, override: next });
     setSnapshot(sim.getSnapshot());
