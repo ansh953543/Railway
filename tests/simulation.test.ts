@@ -130,3 +130,29 @@ test('AI train applies an early braking curve before a red signal', () => {
   assert.equal(train.throttleNotch, 0);
   assert.ok(train.brakePercent > 0, 'AI should begin braking before reaching the red signal');
 });
+
+test('AI train stops before a red signal instead of passing it at speed', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const signal = sim.signals.find((item) => item.id === 'SIG-U2')!;
+
+  train.trackLine = 'UP_MAIN';
+  train.direction = 1;
+  train.z = 315;
+  train.speedMps = 20;
+  train.throttleNotch = 4;
+  train.brakePercent = 0;
+  train.doorsOpen = false;
+  train.isPlayerControlled = false;
+  train.guardReady = true;
+  train.nextStopIndex = 1;
+
+  assert.equal(sim.setSignalOverride(signal.id, 'hold_red'), true);
+  for (let frame = 0; frame < 2500; frame += 1) {
+    sim.step(0.05);
+  }
+
+  assert.ok(train.z < signal.z - 4, 'AI train must remain behind the red signal');
+  assert.ok(Math.abs(train.speedMps) < 0.6, 'AI train must come to a stop');
+  assert.equal(train.status, 'HELD_AT_SIGNAL');
+});
