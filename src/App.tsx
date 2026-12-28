@@ -64,6 +64,7 @@ export default function App() {
   const [role, setRole] = useState<CareerRole>('loco_pilot');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(() => typeof window === 'undefined' || !window.matchMedia('(max-width: 768px)').matches);
   const [muted, setMuted] = useState(false);
   const [playerName, setPlayerName] = useState('Aarav Mehta');
   const [roomId, setRoomId] = useState('IR-MAIN');
@@ -615,6 +616,14 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => setHudVisible((visible) => !visible)}
+              title={hudVisible ? 'Hide controls for a clear 3D view' : 'Show game controls'}
+              className="flex h-7 items-center gap-1 rounded-[2px] border border-[#2a3949] bg-[#0e141b] px-2 font-mono-nums text-[10px] uppercase text-[#cbd5e1] hover:border-amber-500"
+            >
+              {hudVisible ? 'VIEW' : 'CONTROLS'}
+            </button>
+
+            <button
               onClick={toggleMute}
               title={muted ? 'Unmute audio' : 'Mute audio'}
               className="flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#2a3949] bg-[#0e141b] text-[#cbd5e1] hover:border-amber-500"
@@ -699,7 +708,7 @@ export default function App() {
       )}
 
       {/* Active Career Workspace Panel */}
-      {started && role === 'loco_pilot' && (
+      {started && hudVisible && role === 'loco_pilot' && (
         <LocoPilotDock
           train={activeTrain}
           allTrains={snapshot.trains}
@@ -723,7 +732,7 @@ export default function App() {
         />
       )}
 
-      {started && role === 'station_master' && (
+      {started && hudVisible && role === 'station_master' && (
         <StationMasterPanel
           snapshot={snapshot}
           stationId={snapshot.activeStationId}
@@ -736,7 +745,7 @@ export default function App() {
         />
       )}
 
-      {started && role === 'guard' && (
+      {started && hudVisible && role === 'guard' && (
         <GuardPanel
           train={activeTrain}
           allTrains={snapshot.trains}
@@ -765,7 +774,7 @@ export default function App() {
         />
       )}
 
-      {started && role === 'tte' && (
+      {started && hudVisible && role === 'tte' && (
         <TtePanel
           records={snapshot.tteRecords}
           revenueInr={snapshot.tteRevenueInr}
@@ -789,7 +798,7 @@ export default function App() {
         />
       )}
 
-      {started && role === 'ops_manager' && (
+      {started && hudVisible && role === 'ops_manager' && (
         <OpsManagerPanel
           snapshot={snapshot}
           onSelectStation={handleSelectStation}
