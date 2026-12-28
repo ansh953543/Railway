@@ -276,3 +276,22 @@ test('player train cannot depart a station before Guard readiness is confirmed',
   for (let frame = 0; frame < 20; frame += 1) sim.step(0.05);
   assert.ok(train.speedMps > 0, 'Train may move after Guard readiness is confirmed');
 });
+
+test('Guard cannot dispatch a train that is stopped away from its scheduled platform', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+
+  sim.updateGuardChecklist(train.id, {
+    brakesTested: true,
+    doorsClosed: true,
+    tailLampLit: true,
+    lineClearConfirmed: true,
+    boardingComplete: true,
+  });
+  train.z = 620;
+  train.speedMps = 0;
+  train.doorsOpen = false;
+
+  assert.equal(sim.dispatchFromGuard(train.id), false);
+  assert.equal(train.guardReady, false);
+});
