@@ -448,7 +448,9 @@ export class RailwaySimulation {
         const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distanceM - safeBufferM));
         train.throttleNotch = 0;
         if (currentMps > targetMps + 0.35) {
-          train.brakePercent = Math.min(100, Math.max(20, 20 + (currentMps - targetMps) * 40));
+          const availableDistanceM = Math.max(1, distanceM - safeBufferM);
+          const requiredDecel = (currentMps * currentMps) / (2 * availableDistanceM);
+          train.brakePercent = Math.min(100, Math.max(25, (requiredDecel / serviceBrakeDecel) * 100));
           train.status = 'APPROACHING';
         } else if (distanceM <= safeBufferM + 2 && currentMps < 0.45) {
           train.brakePercent = 65;
@@ -506,7 +508,9 @@ export class RailwaySimulation {
           const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distToStop - stopBufferM));
           if (currentMps > targetMps + 0.4) {
             train.throttleNotch = 0;
-            train.brakePercent = Math.min(100, Math.max(20, 20 + (currentMps - targetMps) * 40));
+            const availableDistanceM = Math.max(1, distToStop - stopBufferM);
+            const requiredDecel = (currentMps * currentMps) / (2 * availableDistanceM);
+            train.brakePercent = Math.min(100, Math.max(25, (requiredDecel / serviceBrakeDecel) * 100));
           } else {
             train.throttleNotch = currentMps < targetMps - 1.5 ? 3 : 0;
             train.brakePercent = 0;
