@@ -25,7 +25,7 @@ export const OpsManagerPanel: React.FC<OpsManagerPanelProps> = ({
   onSetTimeScale,
   onToggleHoldTrain,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 768px)').matches);
 
   const avgDelay =
     snapshot.trains.reduce((acc, t) => acc + t.delayMinutes, 0) /
