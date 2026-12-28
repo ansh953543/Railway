@@ -388,6 +388,44 @@ export class RailwaySimulation {
       }
     }
 
+    // Player-driven trains still update timetable records when they arrive
+    // at the scheduled platform and when they actually depart.
+    if (train.isPlayerControlled) {
+      const scheduledStop = train.timetable[train.nextStopIndex];
+      if (scheduledStop && !scheduledStop.departed) {
+        const scheduledStation = getStationById(scheduledStop.stationId);
+        if (scheduledStation) {
+          const scheduledStopZ = scheduledStation.zCenter + train.direction * 32;
+          const distanceToScheduledStop = (scheduledStopZ - train.z) * train.direction;
+          const stoppedAtScheduledPlatform =
+            Math.abs(distanceToScheduledStop) < 28 && Math.abs(train.speedMps) < 0.6;
+
+          if (stoppedAtScheduledPlatform && scheduledStop.actualArrivalMin === undefined) {
+            scheduledStop.actualArrivalMin = this.simTimeMinutes;
+            this.announceAtStation(
+              scheduledStation.id,
+              `Train number ${train.number}, ${train.name}, has arrived at Platform ${scheduledStop.platformNumber}.`
+            );
+          }
+
+          if (
+            scheduledStop.actualArrivalMin !== undefined &&
+            !scheduledStop.departed &&
+            !train.doorsOpen &&
+            Math.abs(train.speedMps) > 0.5
+          ) {
+            scheduledStop.actualDepartureMin = this.simTimeMinutes;
+            scheduledStop.departed = true;
+            train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
+            train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
+            if (this.onHornCb) this.onHornCb(train);
+          }
+
+          if (stoppedAtScheduledPlatform) train.status = 'AT_PLATFORM';
+        }
+      }
+    }
+
     // Simulate actual passenger turnover while a passenger train is stopped
     // with its doors open. Boarding draws down the station queue; alighting
     // frees capacity and returns a small share of passengers to the platform.
