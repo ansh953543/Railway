@@ -130,6 +130,9 @@ export default function App() {
           case 'snapshot':
             applyNetworkSnapshot(msg.snapshot);
             break;
+          case 'action_denied':
+            showToast(msg.reason);
+            break;
           case 'players':
             setOnlinePlayers(msg.players);
             break;
