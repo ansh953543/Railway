@@ -58,7 +58,6 @@ export default function App() {
   const audioRef = useRef<RailwayAudio | null>(null);
   const netRef = useRef<MultiplayerClient | null>(null);
   const lastUiSyncRef = useRef(0);
-  const lastNetSyncRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
 
   const [started, setStarted] = useState(false);
@@ -96,6 +95,18 @@ export default function App() {
   }
 
   const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() => simRef.current!.getSnapshot());
+  const applyNetworkSnapshot = (incoming: SimulationSnapshot) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const previousModels = new Map(sim.trains.map((train) => [train.id, train.locoModel]));
+    sim.applySnapshot(incoming);
+    for (const train of sim.trains) {
+      if (previousModels.get(train.id) !== train.locoModel) {
+        engineRef.current?.rebuildTrain(train);
+      }
+    }
+    setSnapshot(sim.getSnapshot());
+  };
 
   // Initialize Audio + Multiplayer + Three.js Engine once
   useEffect(() => {
@@ -110,15 +121,17 @@ export default function App() {
         switch (msg.type) {
           case 'welcome':
             setOnlinePlayers(msg.players);
-            Object.entries(msg.signalOverrides).forEach(([sigId, ov]) => {
-              sim.setSignalOverride(sigId, ov);
-            });
-            sim.weather = msg.weather;
-            sim.globalHold = msg.globalHold;
+            applyNetworkSnapshot(msg.snapshot);
             msg.recentChat.forEach((m) => {
               sim.addRadioMessage(m.senderName, m.senderRole, m.text, m.channel, true);
             });
             setSnapshot(sim.getSnapshot());
+            break;
+          case 'snapshot':
+            applyNetworkSnapshot(msg.snapshot);
+            break;
+          case 'action_denied':
+            showToast(msg.reason);
             break;
           case 'players':
             setOnlinePlayers(msg.players);
@@ -157,6 +170,12 @@ export default function App() {
               if (msg.patch.throttleNotch !== undefined) tr.throttleNotch = msg.patch.throttleNotch;
               if (msg.patch.brakePercent !== undefined) tr.brakePercent = msg.patch.brakePercent;
               if (msg.patch.emergencyBrake !== undefined) tr.emergencyBrake = msg.patch.emergencyBrake;
+              if (msg.patch.reverser !== undefined) tr.reverser = msg.patch.reverser;
+              if (msg.patch.headlightOn !== undefined) tr.headlightOn = msg.patch.headlightOn;
+              if (msg.patch.wipersOn !== undefined) tr.wipersOn = msg.patch.wipersOn;
+              if (msg.patch.pantographUp !== undefined) tr.pantographUp = msg.patch.pantographUp;
+              if (msg.patch.sanderOn !== undefined) tr.sanderOn = msg.patch.sanderOn;
+              if (msg.patch.doorsOpen !== undefined) tr.doorsOpen = msg.patch.doorsOpen;
               setSnapshot(sim.getSnapshot());
             }
             break;
@@ -188,7 +207,9 @@ export default function App() {
       simRef.current!.getSnapshot(),
       (dt) => {
         const sim = simRef.current!;
-        sim.step(dt);
+        // Once connected, the room server owns train physics and publishes snapshots.
+        // Keep local simulation only as an offline fallback.
+        if (net.getState() !== 'connected') sim.step(dt);
         const snap = sim.getSnapshot();
 
         // Update continuous audio mapped to focused train
@@ -208,21 +229,6 @@ export default function App() {
           setSnapshot(snap);
         }
 
-        // Broadcast active player-driven train position/speed to room peers at ~2 Hz
-        if (active.isPlayerControlled && net.getState() === 'connected' && now - lastNetSyncRef.current > 500) {
-          lastNetSyncRef.current = now;
-          net.send({
-            type: 'train_sync',
-            trainId: active.id,
-            z: active.z,
-            speedMps: active.speedMps,
-            throttleNotch: active.throttleNotch,
-            brakePercent: active.brakePercent,
-            doorsOpen: active.doorsOpen,
-            pantographUp: active.pantographUp,
-            trackLine: active.trackLine,
-          });
-        }
         return snap;
       }
     );
@@ -239,7 +245,11 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!started) return;
-      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, select, textarea, [contenteditable="true"]')) return;
+      const key = e.key.toLowerCase();
+      const drivingKeys = ['w', 'arrowup', 's', 'arrowdown', ' ', 'b', 'e', 'h', 'l', 'v', 'p', 'd'];
+      if (role !== 'loco_pilot' && drivingKeys.includes(key)) return;
       const sim = simRef.current;
       if (!sim) return;
       const tr = sim.trains.find((t) => t.id === sim.activeTrainId);
@@ -300,6 +310,21 @@ export default function App() {
           engineRef.current?.setCameraMode(next, sim.activeTrainId, sim.activeStationId);
           break;
         }
+      }
+      if (role === 'loco_pilot' && netRef.current?.getState() === 'connected') {
+        netRef.current.send({
+          type: 'train_control',
+          trainId: tr.id,
+          throttleNotch: tr.throttleNotch,
+          brakePercent: tr.brakePercent,
+          emergencyBrake: tr.emergencyBrake,
+          reverser: tr.reverser,
+          headlightOn: tr.headlightOn,
+          wipersOn: tr.wipersOn,
+          pantographUp: tr.pantographUp,
+          sanderOn: tr.sanderOn,
+          doorsOpen: tr.doorsOpen,
+        });
       }
       setSnapshot(sim.getSnapshot());
     };
@@ -380,6 +405,12 @@ export default function App() {
       throttleNotch: tr.throttleNotch,
       brakePercent: tr.brakePercent,
       emergencyBrake: tr.emergencyBrake,
+      reverser: tr.reverser,
+      headlightOn: tr.headlightOn,
+      wipersOn: tr.wipersOn,
+      pantographUp: tr.pantographUp,
+      sanderOn: tr.sanderOn,
+      doorsOpen: tr.doorsOpen,
     });
     setSnapshot(sim.getSnapshot());
   };
@@ -411,7 +442,12 @@ export default function App() {
         : sig.manualOverride === 'hold_red'
         ? 'force_green'
         : 'auto';
-    sim.setSignalOverride(signalId, next);
+    const accepted = sim.setSignalOverride(signalId, next);
+    if (!accepted) {
+      setSnapshot(sim.getSnapshot());
+      showToast(`Signal ${sig.name} cannot be cleared: the protected block or approach is occupied.`);
+      return;
+    }
     audioRef.current?.playClick();
     netRef.current?.send({ type: 'signal_override', signalId, override: next });
     setSnapshot(sim.getSnapshot());
@@ -483,6 +519,7 @@ export default function App() {
       tr.isFreight = false;
     }
     tr.pantographUp = LOCO_SPECS[model].type !== 'Diesel';
+    netRef.current?.send({ type: 'loco_model', trainId: tr.id, model });
     engineRef.current?.rebuildTrain(tr);
     setSnapshot(sim.getSnapshot());
     showToast(`Switched ${tr.number} locomotive to ${LOCO_SPECS[model].label}`);
@@ -634,6 +671,7 @@ export default function App() {
           onSetSimTime={(m) => {
             if (simRef.current) {
               simRef.current.simTimeMinutes = m;
+              netRef.current?.send({ type: 'set_sim_time', simTimeMinutes: m });
               setSnapshot(simRef.current.getSnapshot());
             }
           }}
@@ -641,6 +679,7 @@ export default function App() {
           onSetTimeScale={(s) => {
             if (simRef.current) {
               simRef.current.timeScale = s;
+              netRef.current?.send({ type: 'time_scale', timeScale: s });
               setSnapshot(simRef.current.getSnapshot());
             }
           }}
@@ -670,15 +709,16 @@ export default function App() {
           onSelectTrain={handleSelectTrain}
           onChangeLocoModel={handleChangeLocoModel}
           onRequestGuardDispatch={() => {
-            audioRef.current?.playGuardWhistle();
-            simRef.current?.dispatchFromGuard(activeTrain.id);
+            const request = `Loco Pilot ${playerName} requests Guard All-Right for train ${activeTrain.number}. Please complete the departure checklist.`;
+            simRef.current?.addRadioMessage(playerName, role, request);
             netRef.current?.send({
-              type: 'train_control',
-              trainId: activeTrain.id,
-              guardReady: true,
+              type: 'chat',
+              text: request,
+              channel: 'CORRIDOR',
+              timestampSimMin: simRef.current?.simTimeMinutes,
             });
             setSnapshot(simRef.current!.getSnapshot());
-            showToast(`Guard All-Right received for ${activeTrain.number}. Clear to depart.`);
+            showToast('Guard requested. The Guard must complete the readiness checklist before departure.');
           }}
         />
       )}
@@ -703,18 +743,23 @@ export default function App() {
           onSelectTrain={handleSelectTrain}
           onUpdateChecklist={(patch) => {
             simRef.current?.updateGuardChecklist(activeTrain.id, patch);
+            netRef.current?.send({ type: 'guard_checklist', trainId: activeTrain.id, patch });
             setSnapshot(simRef.current!.getSnapshot());
           }}
           onDispatch={() => {
+            const dispatched = simRef.current?.dispatchFromGuard(activeTrain.id) ?? false;
+            if (!dispatched) {
+              showToast('Dispatch refused: complete all checks, close the doors and stop at a station.');
+              return;
+            }
             audioRef.current?.playGuardWhistle();
-            simRef.current?.dispatchFromGuard(activeTrain.id);
             netRef.current?.send({
               type: 'train_control',
               trainId: activeTrain.id,
               guardReady: true,
             });
             setSnapshot(simRef.current!.getSnapshot());
-            showToast(`All-Right flag shown! ${activeTrain.number} cleared for departure.`);
+            showToast(`Guard All-Right confirmed for ${activeTrain.number}.`);
           }}
           onSendRadio={handleSendRadio}
         />
@@ -731,11 +776,13 @@ export default function App() {
           onSelectTrain={handleSelectTrain}
           onInspect={(id, action) => {
             simRef.current?.inspectPassenger(id, action);
+            netRef.current?.send({ type: 'tte_action', passengerId: id, action });
             audioRef.current?.playClick();
             setSnapshot(simRef.current!.getSnapshot());
           }}
           onAnswerEnquiry={(id) => {
             simRef.current?.answerPassengerEnquiry(id);
+            netRef.current?.send({ type: 'tte_enquiry', passengerId: id });
             audioRef.current?.playClick();
             setSnapshot(simRef.current!.getSnapshot());
           }}
@@ -753,6 +800,7 @@ export default function App() {
           onSetTimeScale={(s) => {
             if (simRef.current) {
               simRef.current.timeScale = s;
+              netRef.current?.send({ type: 'time_scale', timeScale: s });
               setSnapshot(simRef.current.getSnapshot());
             }
           }}

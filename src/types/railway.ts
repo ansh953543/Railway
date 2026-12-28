@@ -251,19 +251,27 @@ export type NetworkClientMessage =
   | { type: 'signal_override'; signalId: string; override: 'auto' | 'hold_red' | 'force_green' }
   | { type: 'platform_assign'; trainId: string; stationId: string; platformNumber: number }
   | { type: 'announcement'; stationId: string; text: string }
-  | { type: 'train_control'; trainId: string; throttleNotch?: number; brakePercent?: number; emergencyBrake?: boolean; guardReady?: boolean; heldByControl?: boolean }
+  | { type: 'train_control'; trainId: string; throttleNotch?: number; brakePercent?: number; emergencyBrake?: boolean; guardReady?: boolean; heldByControl?: boolean; reverser?: 1 | 0 | -1; headlightOn?: boolean; wipersOn?: boolean; pantographUp?: boolean; sanderOn?: boolean; doorsOpen?: boolean }
   | { type: 'train_sync'; trainId: string; z: number; speedMps: number; throttleNotch: number; brakePercent: number; doorsOpen: boolean; pantographUp: boolean; trackLine: TrackLine }
+  | { type: 'guard_checklist'; trainId: string; patch: Partial<GuardChecklist> }
+  | { type: 'tte_action'; passengerId: string; action: 'verify' | 'fine' | 'upgrade' }
+  | { type: 'tte_enquiry'; passengerId: string }
+  | { type: 'loco_model'; trainId: string; model: LocomotiveModel }
+  | { type: 'time_scale'; timeScale: number }
+  | { type: 'set_sim_time'; simTimeMinutes: number }
   | { type: 'weather'; weather: WeatherMode }
   | { type: 'global_hold'; hold: boolean };
 
 export type NetworkServerMessage =
-  | { type: 'welcome'; selfId: string; roomId: string; players: PlayerPresence[]; recentChat: RadioMessage[]; signalOverrides: Record<string, 'auto' | 'hold_red' | 'force_green'>; weather: WeatherMode; globalHold: boolean }
+  | { type: 'welcome'; selfId: string; roomId: string; players: PlayerPresence[]; recentChat: RadioMessage[]; signalOverrides: Record<string, 'auto' | 'hold_red' | 'force_green'>; weather: WeatherMode; globalHold: boolean; snapshot: SimulationSnapshot }
+  | { type: 'snapshot'; snapshot: SimulationSnapshot; serverTime: number }
+  | { type: 'action_denied'; action: string; reason: string }
   | { type: 'players'; players: PlayerPresence[] }
   | { type: 'chat'; message: RadioMessage }
   | { type: 'signal_override'; signalId: string; override: 'auto' | 'hold_red' | 'force_green'; actor: string }
   | { type: 'platform_assign'; trainId: string; stationId: string; platformNumber: number; actor: string }
   | { type: 'announcement'; event: AnnouncementEvent; actor: string }
-  | { type: 'train_control'; trainId: string; patch: Partial<{ throttleNotch: number; brakePercent: number; emergencyBrake: boolean; guardReady: boolean; heldByControl: boolean }>; actor: string }
+  | { type: 'train_control'; trainId: string; patch: Partial<{ throttleNotch: number; brakePercent: number; emergencyBrake: boolean; guardReady: boolean; heldByControl: boolean; reverser: 1 | 0 | -1; headlightOn: boolean; wipersOn: boolean; pantographUp: boolean; sanderOn: boolean; doorsOpen: boolean }>; actor: string }
   | { type: 'train_sync'; trainId: string; patch: { z: number; speedMps: number; throttleNotch: number; brakePercent: number; doorsOpen: boolean; pantographUp: boolean; trackLine: TrackLine }; actor: string }
   | { type: 'weather'; weather: WeatherMode; actor: string }
   | { type: 'global_hold'; hold: boolean; actor: string };

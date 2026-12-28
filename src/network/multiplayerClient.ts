@@ -30,14 +30,21 @@ export class MultiplayerClient {
     roomId: string,
     player: { name: string; role: CareerRole; stationId: string; trainId: string }
   ) {
-    this.manualClose = false;
     this.roomId = roomId || 'IR-MAIN';
     this.player = { id: 'pending', ...player };
 
+    // Detach the previous socket before closing it so its late close event
+    // cannot schedule a second reconnect alongside the new connection.
     if (this.ws) {
-      this.ws.close();
+      const previous = this.ws;
       this.ws = null;
+      previous.onopen = null;
+      previous.onmessage = null;
+      previous.onclose = null;
+      previous.onerror = null;
+      previous.close();
     }
+    this.manualClose = false;
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws`;
@@ -64,6 +71,8 @@ export class MultiplayerClient {
       };
 
       ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.ws = null;
         this.setState('disconnected');
         if (!this.manualClose) {
           this.scheduleReconnect();
@@ -71,7 +80,7 @@ export class MultiplayerClient {
       };
 
       ws.onerror = () => {
-        this.setState('disconnected');
+        if (this.ws === ws) this.setState('disconnected');
       };
     } catch {
       this.setState('disconnected');
@@ -108,8 +117,11 @@ export class MultiplayerClient {
       this.reconnectTimer = null;
     }
     if (this.ws) {
-      this.ws.close();
+      const socket = this.ws;
       this.ws = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
     }
     this.setState('disconnected');
   }

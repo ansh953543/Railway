@@ -631,6 +631,16 @@ export function buildStation3D(station: StationDef, anisotropy: number): {
     platTop.receiveShadow = true;
     group.add(platTop);
 
+    // Continuous tactile warning strip and fine platform-edge coping.
+    const edgeSide = pf.xCenter < 0 ? 1 : -1;
+    const tactileMat = new THREE.MeshStandardMaterial({ color: 0xc69a27, roughness: 0.9 });
+    const copingMat = new THREE.MeshStandardMaterial({ color: 0xd7d1c4, roughness: 0.84 });
+    const tactile = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.035, platLen - 1.2), tactileMat);
+    tactile.position.set(pf.xCenter + edgeSide * (pf.width / 2 - 0.48), 1.215, station.zCenter);
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.055, platLen - 1.2), copingMat);
+    coping.position.set(pf.xCenter + edgeSide * (pf.width / 2 - 0.08), 1.22, station.zCenter);
+    group.add(tactile, coping);
+
     // Distinct platform canopy silhouette per station
     const awningLen = platLen * 0.72;
     if (station.id === 'gzb') {
@@ -656,6 +666,24 @@ export function buildStation3D(station: StationDef, anisotropy: number): {
       const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.55, awningLen), pillarMat);
       ridge.position.set(pf.xCenter, 5.55, station.zCenter);
       group.add(awning, ridge);
+    }
+
+    // Repeated steel cross-members beneath the canopy add a readable
+    // station-shed structure instead of a single floating roof slab.
+    const ribMat = new THREE.MeshStandardMaterial({ color: 0x46515c, roughness: 0.62, metalness: 0.48 });
+    const ribCount = Math.max(4, Math.floor(awningLen / 11));
+    for (let rib = 0; rib <= ribCount; rib++) {
+      const rz = station.zCenter - awningLen / 2 + (awningLen * rib) / ribCount;
+      const crossMember = new THREE.Mesh(new THREE.BoxGeometry(pf.width * 0.94, 0.13, 0.18), ribMat);
+      crossMember.position.set(pf.xCenter, 4.72, rz);
+      group.add(crossMember);
+      if (rib % 2 === 0) {
+        const braceL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.72, 0.09), ribMat);
+        braceL.position.set(pf.xCenter - pf.width * 0.38, 4.32, rz);
+        const braceR = braceL.clone();
+        braceR.position.x = pf.xCenter + pf.width * 0.38;
+        group.add(braceL, braceR);
+      }
     }
 
     // Pillars, LED strips, benches, drinking water stalls & departure boards

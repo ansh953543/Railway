@@ -40,12 +40,54 @@ const _camTarget = new THREE.Vector3();
 const _desiredPos = new THREE.Vector3();
 const _currentLook = new THREE.Vector3();
 
+function disposeObjectResources(root: THREE.Object3D) {
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposedTextures = new Set<THREE.Texture>();
+
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry?.dispose();
+
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      if (!material || disposedMaterials.has(material)) continue;
+      disposedMaterials.add(material);
+
+      // Train-specific side and cab textures are GPU resources too. Dispose
+      // them explicitly when a train model is replaced or the scene closes.
+      for (const value of Object.values(material)) {
+        if (value && typeof value === 'object' && (value as THREE.Texture).isTexture) {
+          const texture = value as THREE.Texture;
+          if (!disposedTextures.has(texture)) {
+            disposedTextures.add(texture);
+            texture.dispose();
+          }
+        }
+      }
+      material.dispose();
+    }
+  });
+}
+
+interface TurnoutVisualHandle {
+  stationId: string;
+  loopTrack: 'UP_LOOP' | 'DN_LOOP';
+  direction: 1 | -1;
+  entry: boolean;
+  group: THREE.Group;
+  divergeYaw: number;
+  currentYaw: number;
+}
+
 export class RailwaySceneEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
+  private isMobile: boolean;
+  private lastMobileFrameTime = 0;
   private maxAniso: number;
 
   private sunLight: THREE.DirectionalLight;
@@ -56,6 +98,7 @@ export class RailwaySceneEngine {
 
   private trainHandles = new Map<string, TrainVisualHandle>();
   private signalHandles: SignalVisualHandle[] = [];
+  private turnoutHandles: TurnoutVisualHandle[] = [];
   private stationLampMeshes: THREE.Mesh[] = [];
   private passengerInstanced!: THREE.InstancedMesh;
   private passengerSeeds: { x: number; z: number; baseY: number; phase: number; speed: number }[] = [];
@@ -88,6 +131,7 @@ export class RailwaySceneEngine {
   ) {
     this.container = container;
     this.onTickCallback = onTick;
+    this.isMobile = window.matchMedia('(max-width: 768px)').matches || navigator.maxTouchPoints > 0;
 
     // Detect software WebGL via GPU renderer string
     this.isSoftwareGl = (() => {
@@ -101,14 +145,16 @@ export class RailwaySceneEngine {
     })();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.25 : 1.75)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isMobile;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.maxAniso = this.renderer.capabilities.getMaxAnisotropy();
 
@@ -167,8 +213,8 @@ export class RailwaySceneEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
     this.sunLight.position.set(110, 140, 80);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
+    this.sunLight.shadow.mapSize.set(this.isMobile ? 512 : 1024, this.isMobile ? 512 : 1024);
     this.sunLight.shadow.camera.left = -90;
     this.sunLight.shadow.camera.right = 90;
     this.sunLight.shadow.camera.top = 90;
@@ -188,7 +234,7 @@ export class RailwaySceneEngine {
     this.buildTrains(initialSnapshot.trains);
 
     // Pre-warm shaders once on real GPUs
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isMobile) {
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -214,6 +260,29 @@ export class RailwaySceneEngine {
     highway.position.set(62, 0.02, CORRIDOR_LENGTH / 2);
     highway.receiveShadow = true;
     this.scene.add(highway);
+
+    // Road shoulders and broken centre markings give the parallel highway a
+    // believable scale reference without adding expensive individual meshes.
+    const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x8b887e, roughness: 0.96 });
+    [-4.55, 4.55].forEach((x) => {
+      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, CORRIDOR_LENGTH + 400), shoulderMat);
+      shoulder.position.set(62 + x, 0.075, CORRIDOR_LENGTH / 2);
+      this.scene.add(shoulder);
+    });
+    const roadMarkMat = new THREE.MeshBasicMaterial({ color: 0xd7d2bd });
+    const roadMarks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.025, 5.5), roadMarkMat, Math.ceil((CORRIDOR_LENGTH + 300) / 18));
+    let roadMarkIndex = 0;
+    for (let z = -120; z < CORRIDOR_LENGTH + 180; z += 18) {
+      this.dummyObj.position.set(62, 0.075, z);
+      this.dummyObj.rotation.set(0, 0, 0);
+      this.dummyObj.scale.set(1, 1, 1);
+      this.dummyObj.updateMatrix();
+      roadMarks.setMatrixAt(roadMarkIndex++, this.dummyObj.matrix);
+    }
+    roadMarks.count = roadMarkIndex;
+    roadMarks.instanceMatrix.needsUpdate = true;
+    roadMarks.computeBoundingSphere();
+    this.scene.add(roadMarks);
 
     const { map: ballastMap, bumpMap: ballastBump } = createBallastTextures(this.maxAniso);
     const ballastMat = new THREE.MeshStandardMaterial({
@@ -266,18 +335,50 @@ export class RailwaySceneEngine {
       });
     };
 
+    const addTurnoutBladeSet = (
+      stationId: string,
+      loopTrack: 'UP_LOOP' | 'DN_LOOP',
+      direction: 1 | -1,
+      entry: boolean,
+      fromX: number,
+      toX: number,
+      travelStartZ: number
+    ) => {
+      const bladeLength = 16;
+      const group = new THREE.Group();
+      group.position.set(fromX, RAIL_TOP_Y - 0.015, travelStartZ + direction * 3);
+      [-0.84, 0.84].forEach((railOffset) => {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.12, bladeLength), railMat);
+        blade.position.set(railOffset, 0, direction * bladeLength / 2);
+        blade.castShadow = false;
+        group.add(blade);
+      });
+      const dx = toX - fromX;
+      const divergeYaw = direction === 1
+        ? Math.atan2(dx, 52)
+        : -Math.atan2(dx, 52);
+      this.scene.add(group);
+      this.turnoutHandles.push({
+        stationId, loopTrack, direction, entry, group, divergeYaw, currentYaw: 0,
+      });
+    };
+
     for (const st of STATIONS) {
       if (st.platforms.some((p) => p.trackLine === 'UP_LOOP')) {
         addBallastSpan(st.zStart - 70, st.zEnd + 70, UP_LOOP_X, 4.2);
         addRails(UP_LOOP_X, st.zStart - 12, st.zEnd + 12);
         addTurnoutRails(UP_MAIN_X, UP_LOOP_X, st.zStart - 62, st.zStart - 10);
         addTurnoutRails(UP_LOOP_X, UP_MAIN_X, st.zEnd + 10, st.zEnd + 62);
+        addTurnoutBladeSet(st.id, 'UP_LOOP', 1, true, UP_MAIN_X, UP_LOOP_X, st.zStart - 62);
+        addTurnoutBladeSet(st.id, 'UP_LOOP', 1, false, UP_LOOP_X, UP_MAIN_X, st.zEnd + 10);
       }
       if (st.platforms.some((p) => p.trackLine === 'DN_LOOP')) {
         addBallastSpan(st.zStart - 70, st.zEnd + 70, DN_LOOP_X, 4.2);
         addRails(DN_LOOP_X, st.zStart - 12, st.zEnd + 12);
         addTurnoutRails(DN_MAIN_X, DN_LOOP_X, st.zStart - 62, st.zStart - 10);
         addTurnoutRails(DN_LOOP_X, DN_MAIN_X, st.zEnd + 10, st.zEnd + 62);
+        addTurnoutBladeSet(st.id, 'DN_LOOP', -1, true, DN_MAIN_X, DN_LOOP_X, st.zEnd + 62);
+        addTurnoutBladeSet(st.id, 'DN_LOOP', -1, false, DN_LOOP_X, DN_MAIN_X, st.zStart - 10);
       }
     }
 
@@ -375,7 +476,7 @@ export class RailwaySceneEngine {
     const treeCount = 290;
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 4.2, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f3a2e, roughness: 0.92 });
-    const canopyGeo = new THREE.IcosahedronGeometry(2.7, 1);
+    const canopyGeo = new THREE.SphereGeometry(1, 12, 9);
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0x4c6b3b, roughness: 0.88 });
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
@@ -398,8 +499,8 @@ export class RailwaySceneEngine {
       this.dummyObj.updateMatrix();
       trunks.setMatrixAt(placed, this.dummyObj.matrix);
 
-      this.dummyObj.position.set(x, 5.1 * s, z);
-      this.dummyObj.scale.set(s * (1.05 + Math.random() * 0.35), s * 0.82, s * (1.05 + Math.random() * 0.35));
+      this.dummyObj.position.set(x, 5.0 * s, z);
+      this.dummyObj.scale.set(s * (2.05 + Math.random() * 0.55), s * (1.45 + Math.random() * 0.28), s * (1.95 + Math.random() * 0.5));
       this.dummyObj.updateMatrix();
       canopies.setMatrixAt(placed, this.dummyObj.matrix);
 
@@ -545,18 +646,7 @@ export class RailwaySceneEngine {
     const existing = this.trainHandles.get(train.id);
     if (existing) {
       this.scene.remove(existing.group);
-      existing.cabDashboardTex.dispose();
-      existing.group.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.geometry.dispose();
-          if (Array.isArray(m.material)) {
-            m.material.forEach((mat) => mat.dispose());
-          } else {
-            m.material.dispose();
-          }
-        }
-      });
+      disposeObjectResources(existing.group);
     }
     const handle = buildLocomotiveAndTrain(
       train.locoModel,
@@ -608,7 +698,16 @@ export class RailwaySceneEngine {
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('wheel', onWheel, { passive: true });
+    const onVisibilityChange = () => {
+      if (!document.hidden && !this.disposed && this.frameId === 0) {
+        this.clock.start();
+        this.lastMobileFrameTime = 0;
+        this.frameId = requestAnimationFrame(this.loop);
+      }
+    };
+
     window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     this.cleanupEvents = () => {
       dom.removeEventListener('pointerdown', onPointerDown);
@@ -616,6 +715,7 @@ export class RailwaySceneEngine {
       window.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }
 
@@ -692,6 +792,71 @@ export class RailwaySceneEngine {
     this.sunLight.target.updateMatrixWorld();
   }
 
+  private getTrainRenderX(train: TrainEntity): number {
+    if (train.trackLine === 'UP_LOOP') {
+      for (const station of STATIONS) {
+        if (!station.platforms.some((platform) => platform.trackLine === 'UP_LOOP')) continue;
+        if (train.z >= station.zStart - 62 && train.z <= station.zStart - 10) {
+          const t = THREE.MathUtils.clamp((train.z - (station.zStart - 62)) / 52, 0, 1);
+          return THREE.MathUtils.lerp(UP_MAIN_X, UP_LOOP_X, t);
+        }
+        if (train.z >= station.zEnd + 10 && train.z <= station.zEnd + 62) {
+          const t = THREE.MathUtils.clamp((train.z - (station.zEnd + 10)) / 52, 0, 1);
+          return THREE.MathUtils.lerp(UP_LOOP_X, UP_MAIN_X, t);
+        }
+      }
+    } else if (train.trackLine === 'DN_LOOP') {
+      for (const station of STATIONS) {
+        if (!station.platforms.some((platform) => platform.trackLine === 'DN_LOOP')) continue;
+        if (train.z >= station.zEnd + 10 && train.z <= station.zEnd + 62) {
+          const t = THREE.MathUtils.clamp((station.zEnd + 62 - train.z) / 52, 0, 1);
+          return THREE.MathUtils.lerp(DN_MAIN_X, DN_LOOP_X, t);
+        }
+        if (train.z >= station.zStart - 62 && train.z <= station.zStart - 10) {
+          const t = THREE.MathUtils.clamp((station.zStart - 10 - train.z) / 52, 0, 1);
+          return THREE.MathUtils.lerp(DN_LOOP_X, DN_MAIN_X, t);
+        }
+      }
+    }
+    return getTrackX(train.trackLine);
+  }
+
+  private updateTurnouts(snapshot: SimulationSnapshot, dt: number) {
+    for (const turnout of this.turnoutHandles) {
+      const station = getStationById(turnout.stationId);
+      if (!station) continue;
+      let routeUsesLoop = false;
+
+      for (const train of snapshot.trains) {
+        if (train.direction !== turnout.direction) continue;
+        if (turnout.entry) {
+          const stop = train.timetable[train.nextStopIndex];
+          if (!stop || stop.stationId !== turnout.stationId) continue;
+          const platform = station.platforms.find((item) => item.number === stop.platformNumber);
+          const approaching = turnout.direction === 1
+            ? train.z >= station.zStart - 300 && train.z <= station.zStart + 20
+            : train.z <= station.zEnd + 300 && train.z >= station.zEnd - 20;
+          if (platform?.trackLine === turnout.loopTrack && approaching) {
+            routeUsesLoop = true;
+            break;
+          }
+        } else {
+          const leavingZone = turnout.direction === 1
+            ? train.z >= station.zEnd - 10 && train.z <= station.zEnd + 90
+            : train.z <= station.zStart + 10 && train.z >= station.zStart - 90;
+          if (train.trackLine === turnout.loopTrack && leavingZone) {
+            routeUsesLoop = true;
+            break;
+          }
+        }
+      }
+
+      const targetYaw = routeUsesLoop ? turnout.divergeYaw : 0;
+      turnout.currentYaw = THREE.MathUtils.damp(turnout.currentYaw, targetYaw, 8, dt);
+      turnout.group.rotation.y = turnout.currentYaw;
+    }
+  }
+
   private syncSignalsAndTrains(snap: SimulationSnapshot, dt: number) {
     // Update signal aspects on 3D posts
     for (const sh of this.signalHandles) {
@@ -712,7 +877,7 @@ export class RailwaySceneEngine {
     for (const train of snap.trains) {
       const h = this.trainHandles.get(train.id);
       if (!h) continue;
-      const x = getTrackX(train.trackLine);
+      const x = this.getTrainRenderX(train);
       h.group.position.set(x, 0, train.z);
       h.group.rotation.y = train.direction === 1 ? 0 : Math.PI;
 
@@ -781,12 +946,13 @@ export class RailwaySceneEngine {
       this.passengerInstanced.setMatrixAt(i, this.dummyObj.matrix);
     }
     this.passengerInstanced.instanceMatrix.needsUpdate = true;
+    this.updateTurnouts(snap, dt);
   }
 
   private updateCamera(snap: SimulationSnapshot, dt: number, immediate = false) {
     const train = snap.trains.find((t) => t.id === this.focusTrainId) ?? snap.trains[0];
     const station = getStationById(this.focusStationId) ?? STATIONS[0];
-    const tx = getTrackX(train.trackLine);
+    const tx = this.getTrainRenderX(train);
     const dir = train.direction;
 
     if (this.cameraMode === 'cab') {
@@ -886,6 +1052,17 @@ export class RailwaySceneEngine {
 
   private loop = () => {
     if (this.disposed) return;
+    if (document.hidden) {
+      this.frameId = 0;
+      return;
+    }
+
+    const now = performance.now();
+    if (this.isMobile && now - this.lastMobileFrameTime < 33) {
+      this.frameId = requestAnimationFrame(this.loop);
+      return;
+    }
+    this.lastMobileFrameTime = now;
     const dt = Math.min(this.clock.getDelta(), 0.08);
     this.elapsed += dt;
 
@@ -908,6 +1085,8 @@ export class RailwaySceneEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.cleanupEvents();
+    disposeObjectResources(this.scene);
+    this.scene.environment?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

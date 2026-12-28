@@ -217,9 +217,12 @@ export class RailwaySimulation {
           sig.aspect = 'red';
         } else if (sig.manualOverride === 'hold_red') {
           sig.aspect = 'red';
-        } else if (sig.manualOverride === 'force_green') {
+        } else if (sig.manualOverride === 'force_green' && sig.autoAspect === 'green') {
           sig.aspect = 'green';
         } else {
+          // A previously cleared signal must return to automatic protection if
+          // occupancy or a downstream restriction makes the route unsafe.
+          if (sig.manualOverride === 'force_green') sig.manualOverride = 'auto';
           sig.aspect = sig.autoAspect;
         }
       }
@@ -282,14 +285,15 @@ export class RailwaySimulation {
 
     // Run independent AI driver for non-player trains
     if (!train.isPlayerControlled) {
-      this.runAiDriver(train, dt, limitKmh, nextSig, distanceM);
+      this.runAiDriver(train, dt, limitKmh, nextSig, distanceM, grip);
     }
 
     // Power check (electric loco needs pantograph up)
     const hasTraction =
       spec.type === 'Diesel' ? true : train.pantographUp;
+    const guardHold = Boolean(train.currentStationId && !train.guardReady);
     const effectiveThrottle =
-      !train.emergencyBrake && !train.heldByControl && !this.globalHold && hasTraction && !train.doorsOpen
+      !train.emergencyBrake && !train.heldByControl && !this.globalHold && !guardHold && hasTraction && !train.doorsOpen
         ? train.throttleNotch / 8
         : 0;
 
@@ -298,7 +302,9 @@ export class RailwaySimulation {
     const brakeForce =
       train.emergencyBrake
         ? spec.brakeMps2 * 1.9
-        : (train.brakePercent / 100) * spec.brakeMps2 * (0.85 + grip * 0.25);
+        : guardHold
+          ? spec.brakeMps2 * 0.65
+          : (train.brakePercent / 100) * spec.brakeMps2 * (0.85 + grip * 0.25);
     const drag = train.speedMps * 0.0085 + (train.speedMps * train.speedMps) * 0.00012;
 
     const dirSign = train.reverser === 0 ? 0 : train.reverser;
@@ -334,7 +340,15 @@ export class RailwaySimulation {
       } else {
         train.z = 260;
         train.nextStopIndex = 0;
-        train.timetable.forEach((s) => (s.departed = false));
+        train.timetable.forEach((stop) => {
+          stop.departed = false;
+          stop.actualArrivalMin = undefined;
+          stop.actualDepartureMin = undefined;
+        });
+        train.dwellRemainingSec = 0;
+        train.currentStationId = null;
+        train.doorsOpen = false;
+        train.delayMinutes = 0;
         train.status = 'RUNNING';
       }
     } else if (train.z < minBound) {
@@ -345,7 +359,15 @@ export class RailwaySimulation {
       } else {
         train.z = CORRIDOR_LENGTH - 260;
         train.nextStopIndex = 0;
-        train.timetable.forEach((s) => (s.departed = false));
+        train.timetable.forEach((stop) => {
+          stop.departed = false;
+          stop.actualArrivalMin = undefined;
+          stop.actualDepartureMin = undefined;
+        });
+        train.dwellRemainingSec = 0;
+        train.currentStationId = null;
+        train.doorsOpen = false;
+        train.delayMinutes = 0;
         train.status = 'RUNNING';
       }
     }
@@ -385,16 +407,63 @@ export class RailwaySimulation {
       }
     }
 
-    // Simulate passenger boarding/alighting when stopped at platform with doors open
+    // Player-driven trains still update timetable records when they arrive
+    // at the scheduled platform and when they actually depart.
+    if (train.isPlayerControlled) {
+      const scheduledStop = train.timetable[train.nextStopIndex];
+      if (scheduledStop && !scheduledStop.departed) {
+        const scheduledStation = getStationById(scheduledStop.stationId);
+        if (scheduledStation) {
+          const scheduledStopZ = scheduledStation.zCenter + train.direction * 32;
+          const distanceToScheduledStop = (scheduledStopZ - train.z) * train.direction;
+          const stoppedAtScheduledPlatform =
+            Math.abs(distanceToScheduledStop) < 28 && Math.abs(train.speedMps) < 0.6;
+
+          if (stoppedAtScheduledPlatform && scheduledStop.actualArrivalMin === undefined) {
+            scheduledStop.actualArrivalMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - scheduledStop.scheduledArrivalMin);
+            this.announceAtStation(
+              scheduledStation.id,
+              `Train number ${train.number}, ${train.name}, has arrived at Platform ${scheduledStop.platformNumber}.`
+            );
+          }
+
+          if (
+            scheduledStop.actualArrivalMin !== undefined &&
+            !scheduledStop.departed &&
+            !train.doorsOpen &&
+            Math.abs(train.speedMps) > 0.5
+          ) {
+            scheduledStop.actualDepartureMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - scheduledStop.scheduledDepartureMin);
+            scheduledStop.departed = true;
+            train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
+            train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
+            if (this.onHornCb) this.onHornCb(train);
+          }
+
+          if (stoppedAtScheduledPlatform) train.status = train.guardReady ? 'AT_PLATFORM' : 'WAITING_GUARD';
+        }
+      }
+    }
+
+    // Simulate actual passenger turnover while a passenger train is stopped
+    // with its doors open. Boarding draws down the station queue; alighting
+    // frees capacity and returns a small share of passengers to the platform.
     if (train.currentStationId && Math.abs(train.speedMps) < 0.2 && train.doorsOpen && !train.isFreight) {
       const crowd = this.stations.find((s) => s.stationId === train.currentStationId);
       if (crowd) {
-        const flow = Math.min(4, Math.max(0.5, crowd.waitingPassengers * 0.04)) * dt;
-        crowd.boardingNow = Math.min(18, crowd.boardingNow + flow * 2);
-        crowd.alightingNow = Math.min(14, crowd.alightingNow + flow * 1.2);
-        train.passengersOnboard = Math.min(
-          train.passengerCapacity,
-          Math.max(40, Math.round(train.passengersOnboard + flow * 0.4))
+        const boardingRate = Math.min(3.5, Math.max(0.4, crowd.waitingPassengers * 0.025));
+        const alightingRate = Math.min(2.5, Math.max(0.25, train.passengersOnboard * 0.012));
+        const boarding = Math.min(crowd.waitingPassengers, boardingRate * dt);
+        const alighting = Math.min(train.passengersOnboard, alightingRate * dt);
+
+        crowd.waitingPassengers = Math.max(0, crowd.waitingPassengers - boarding + alighting * 0.25);
+        crowd.boardingNow = Math.min(18, crowd.boardingNow + boarding * 3.5);
+        crowd.alightingNow = Math.min(14, crowd.alightingNow + alighting * 3.5);
+        train.passengersOnboard = Math.max(
+          0,
+          Math.min(train.passengerCapacity, train.passengersOnboard + boarding - alighting)
         );
       }
     }
@@ -414,7 +483,8 @@ export class RailwaySimulation {
     dt: number,
     limitKmh: number,
     nextSig: SignalState | null,
-    distanceM: number
+    distanceM: number,
+    grip: number
   ) {
     // Check if held by control or global hold
     if (train.heldByControl || this.globalHold) {
@@ -424,13 +494,40 @@ export class RailwaySimulation {
       return;
     }
 
-    // Check red signal ahead
-    if (nextSig && nextSig.aspect === 'red' && distanceM < 220) {
-      const stopFactor = distanceM < 45 ? 95 : Math.max(25, (1 - distanceM / 220) * 85);
+    // A train at a station cannot depart until the Guard has confirmed readiness.
+    if (!train.guardReady && train.currentStationId) {
       train.throttleNotch = 0;
-      train.brakePercent = stopFactor;
-      train.status = 'HELD_AT_SIGNAL';
+      train.brakePercent = 65;
+      train.status = 'WAITING_GUARD';
       return;
+    }
+
+    const spec = LOCO_SPECS[train.locoModel];
+    const currentMps = Math.abs(train.speedMps);
+    const serviceBrakeDecel = Math.max(0.4, spec.brakeMps2 * (0.85 + grip * 0.25));
+
+    // Calculate a braking curve instead of waiting until a fixed 220 m
+    // distance. Fast trains need substantially more room to stop safely.
+    if (nextSig && nextSig.aspect === 'red') {
+      const safeBufferM = 35;
+      const stoppingDistanceM = (currentMps * currentMps) / (2 * serviceBrakeDecel) + 55;
+      if (distanceM <= stoppingDistanceM + 35) {
+        const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distanceM - safeBufferM));
+        train.throttleNotch = 0;
+        if (currentMps > targetMps + 0.35) {
+          const availableDistanceM = Math.max(1, distanceM - safeBufferM);
+          const requiredDecel = (currentMps * currentMps) / (2 * availableDistanceM);
+          train.brakePercent = Math.min(100, Math.max(25, (requiredDecel / serviceBrakeDecel) * 100));
+          train.status = 'APPROACHING';
+        } else if (distanceM <= safeBufferM + 2 && currentMps < 0.45) {
+          train.brakePercent = 65;
+          train.status = 'HELD_AT_SIGNAL';
+        } else {
+          train.brakePercent = 0;
+          train.status = 'APPROACHING';
+        }
+        return;
+      }
     }
 
     const nextStop = train.timetable[train.nextStopIndex];
@@ -440,45 +537,56 @@ export class RailwaySimulation {
         const stopZ = st.zCenter + train.direction * 32;
         const distToStop = (stopZ - train.z) * train.direction;
 
-        // Already stopped at platform
+        // Dwell at the platform and respect the scheduled departure time.
         if (Math.abs(distToStop) < 28 && Math.abs(train.speedMps) < 0.6) {
           train.speedMps = 0;
           train.throttleNotch = 0;
           train.brakePercent = 45;
           train.doorsOpen = !train.isFreight;
           train.status = 'AT_PLATFORM';
-          if (train.dwellRemainingSec <= 0) {
-            train.dwellRemainingSec = nextStop.dwellSeconds;
+
+          if (nextStop.actualArrivalMin === undefined) {
             nextStop.actualArrivalMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - nextStop.scheduledArrivalMin);
+            train.dwellRemainingSec = nextStop.dwellSeconds;
             this.announceAtStation(
               st.id,
               `Train number ${train.number}, ${train.name}, is arriving at Platform ${nextStop.platformNumber}.`
             );
-          } else {
-            train.dwellRemainingSec -= dt;
-            if (train.dwellRemainingSec <= 0) {
-              train.doorsOpen = false;
-              nextStop.departed = true;
-              nextStop.actualDepartureMin = this.simTimeMinutes;
-              train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
-              train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
-              train.status = 'RUNNING';
-              if (this.onHornCb) this.onHornCb(train);
-            }
+          }
+
+          if (train.dwellRemainingSec > 0) {
+            train.dwellRemainingSec = Math.max(0, train.dwellRemainingSec - dt);
+          }
+
+          const departureTimeReached = this.simTimeMinutes >= nextStop.scheduledDepartureMin;
+          if (train.dwellRemainingSec <= 0 && departureTimeReached) {
+            train.doorsOpen = false;
+            nextStop.departed = true;
+            nextStop.actualDepartureMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - nextStop.scheduledDepartureMin);
+            train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
+            train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
+            train.status = 'RUNNING';
+            if (this.onHornCb) this.onHornCb(train);
           }
           return;
         }
 
-        // Approaching scheduled stop: smoothly decelerate (always ensure doors are closed!)
-        if (distToStop > 0 && distToStop < 260) {
+        // Approach each timetable stop using the locomotive's service-brake
+        // capability, rather than a fixed short-distance braking trigger.
+        const stopBufferM = 8;
+        const stoppingDistanceM = (currentMps * currentMps) / (2 * serviceBrakeDecel) + 45;
+        if (distToStop > 0 && distToStop <= stoppingDistanceM + 40) {
           train.doorsOpen = false;
-          const desiredKmh = Math.max(10, Math.min(limitKmh, distToStop * 0.28));
-          const curKmh = Math.abs(train.speedMps) * 3.6;
-          if (curKmh > desiredKmh + 2) {
+          const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distToStop - stopBufferM));
+          if (currentMps > targetMps + 0.4) {
             train.throttleNotch = 0;
-            train.brakePercent = Math.min(85, (curKmh - desiredKmh) * 4 + 25);
+            const availableDistanceM = Math.max(1, distToStop - stopBufferM);
+            const requiredDecel = (currentMps * currentMps) / (2 * availableDistanceM);
+            train.brakePercent = Math.min(100, Math.max(25, (requiredDecel / serviceBrakeDecel) * 100));
           } else {
-            train.throttleNotch = curKmh < desiredKmh - 2 ? 3 : 0;
+            train.throttleNotch = currentMps < targetMps - 1.5 ? 3 : 0;
             train.brakePercent = 0;
           }
           train.status = 'APPROACHING';
@@ -504,12 +612,20 @@ export class RailwaySimulation {
     train.status = train.delayMinutes > 3 ? 'DELAYED' : 'RUNNING';
   }
 
-  public setSignalOverride(signalId: string, override: 'auto' | 'hold_red' | 'force_green') {
+  public setSignalOverride(signalId: string, override: 'auto' | 'hold_red' | 'force_green'): boolean {
     const sig = this.signals.find((s) => s.id === signalId);
-    if (sig) {
-      sig.manualOverride = override;
-      this.updateSignalsAndConflicts();
+    if (!sig) return false;
+
+    // Recalculate occupancy before accepting a manual clear. A signal must
+    // never be forced green when its block or the protected approach is unsafe.
+    this.updateSignalsAndConflicts();
+    if (override === 'force_green' && (this.globalHold || sig.autoAspect !== 'green')) {
+      return false;
     }
+
+    sig.manualOverride = override;
+    this.updateSignalsAndConflicts();
+    return true;
   }
 
   private syncTrackRouting(train: TrainEntity) {
@@ -643,33 +759,56 @@ export class RailwaySimulation {
     }
   }
 
-  public dispatchFromGuard(trainId: string) {
+  public dispatchFromGuard(trainId: string): boolean {
     const t = this.trains.find((tr) => tr.id === trainId);
-    if (!t) return;
-    t.doorsOpen = false;
-    t.guardChecklist = {
-      brakesTested: true,
-      doorsClosed: true,
-      tailLampLit: true,
-      lineClearConfirmed: true,
-      boardingComplete: true,
-    };
+    if (!t) return false;
+
+    const checklistComplete =
+      t.guardChecklist.brakesTested &&
+      t.guardChecklist.doorsClosed &&
+      t.guardChecklist.tailLampLit &&
+      t.guardChecklist.lineClearConfirmed &&
+      t.guardChecklist.boardingComplete;
+
+    // Dispatch is only valid after every readiness item is confirmed and the
+    // train is stationary at its scheduled platform with its doors closed.
+    const station = t.currentStationId ? getStationById(t.currentStationId) : null;
+    const scheduledStop = t.timetable[t.nextStopIndex];
+    const platformStopZ = station ? station.zCenter + t.direction * 32 : Number.NaN;
+    const atAssignedPlatform =
+      Boolean(station && scheduledStop && scheduledStop.stationId === station.id) &&
+      Math.abs(t.z - platformStopZ) < 28;
+    if (
+      !checklistComplete ||
+      !atAssignedPlatform ||
+      t.doorsOpen ||
+      Math.abs(t.speedMps) >= 0.2
+    ) {
+      return false;
+    }
+
     t.guardReady = true;
     t.brakePercent = 0;
-    if (Math.abs(t.speedMps) < 0.2) {
-      t.status = 'AT_PLATFORM';
-    }
+    t.status = 'AT_PLATFORM';
     this.addRadioMessage(
       `${t.number} Guard`,
       'guard',
-      `All Right! Green flag shown for ${t.number} ${t.name}. Clear to proceed.`
+      `All Right! Guard readiness confirmed for ${t.number} ${t.name}. Awaiting the driver's departure procedure.`
     );
     if (this.onHornCb) this.onHornCb(t);
+    return true;
   }
 
   public inspectPassenger(passengerId: string, action: 'verify' | 'fine' | 'upgrade') {
     const rec = this.tteRecords.find((p) => p.id === passengerId);
     if (!rec) return;
+    // Prevent repeated button presses from issuing the same action or
+    // crediting the same fine/upgrade more than once.
+    if (action === 'fine' && rec.status === 'FINED') return;
+    if (action === 'upgrade' && rec.status === 'CONFIRMED') return;
+    if (action === 'verify' && rec.status === 'VERIFIED') return;
+    if (rec.status === 'FINED' || rec.status === 'VERIFIED') return;
+
     if (!rec.checked) {
       this.tteInspectedCount += 1;
       rec.checked = true;
@@ -681,6 +820,7 @@ export class RailwaySimulation {
       this.tteRevenueInr += charge;
       rec.status = 'FINED';
     } else if (action === 'upgrade') {
+      if (rec.status !== 'RAC' && rec.status !== 'WL') return;
       rec.status = 'CONFIRMED';
       rec.coach = 'A1';
       rec.berth = '21 LB';
@@ -709,6 +849,38 @@ export class RailwaySimulation {
       rec.enquiryReply = `Excess Fare Ticket (EFT) can be issued right here for ₹${rec.fineInr || 500}.`;
     }
     rec.enquiryAnswered = true;
+  }
+
+  public applySnapshot(snapshot: SimulationSnapshot) {
+    const preferredTrainId = this.activeTrainId;
+    const preferredStationId = this.activeStationId;
+
+    this.simTimeMinutes = snapshot.simTimeMinutes;
+    this.timeScale = snapshot.timeScale;
+    this.paused = snapshot.paused;
+    this.weather = snapshot.weather;
+    this.globalHold = snapshot.globalHold;
+    this.stations = snapshot.stations.map((station) => ({ ...station }));
+    this.signals = snapshot.signals.map((signal) => ({ ...signal }));
+    this.trains = snapshot.trains.map((train) => ({
+      ...train,
+      guardChecklist: { ...train.guardChecklist },
+      timetable: train.timetable.map((stop) => ({ ...stop })),
+    }));
+    this.radioLog = snapshot.radioLog.map((message) => ({ ...message }));
+    this.announcements = snapshot.announcements.map((event) => ({ ...event }));
+    this.conflictWarnings = [...snapshot.conflictWarnings];
+    this.tteRecords = snapshot.tteRecords.map((record) => ({ ...record }));
+    this.tteRevenueInr = snapshot.tteRevenueInr;
+    this.tteInspectedCount = snapshot.tteInspectedCount;
+
+    // The active camera/selection is local to each player, not shared room state.
+    this.activeTrainId = this.trains.some((train) => train.id === preferredTrainId)
+      ? preferredTrainId
+      : snapshot.activeTrainId;
+    this.activeStationId = this.stations.some((station) => station.stationId === preferredStationId)
+      ? preferredStationId
+      : snapshot.activeStationId;
   }
 
   public getSnapshot(): SimulationSnapshot {

@@ -1,0 +1,46 @@
+name: Visual overhaul checks
+
+on:
+  push:
+    branches:
+      - visual-overhaul
+      - full-rebuild
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Simulation regression tests
+        run: npm test
+      - name: TypeScript check
+        run: npm run lint
+      - name: Production build
+        run: npm run build
+      - name: Production server health smoke test
+        run: |
+          PORT=4173 NODE_ENV=production npm start > /tmp/bharat-rail-server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:4173/api/health; then
+              node tests/multiplayer-smoke.mjs ws://127.0.0.1:4173/ws || { cat /tmp/bharat-rail-server.log; exit 1; }
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/bharat-rail-server.log
+          exit 1
