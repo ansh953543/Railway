@@ -196,3 +196,30 @@ test('passenger alighting reduces train occupancy', () => {
   assert.ok(train.passengersOnboard < 100, 'Passengers should alight from the stopped train');
   assert.ok(crowd.alightingNow > 0, 'Station should show active alighting flow');
 });
+
+test('AI train waits for its scheduled departure after completing dwell', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12418')!;
+  const stop = train.timetable[train.nextStopIndex];
+
+  train.z = 3018;
+  train.speedMps = 0;
+  train.throttleNotch = 0;
+  train.brakePercent = 45;
+  train.doorsOpen = true;
+  train.isPlayerControlled = false;
+  train.dwellRemainingSec = 0;
+  stop.actualArrivalMin = 510;
+  stop.departed = false;
+  sim.simTimeMinutes = 510;
+
+  for (let frame = 0; frame < 200; frame += 1) sim.step(0.05);
+
+  assert.equal(stop.departed, false, 'Train must not leave before its scheduled departure');
+  assert.equal(train.doorsOpen, true, 'Doors should remain open while waiting for the timetable');
+
+  sim.simTimeMinutes = stop.scheduledDepartureMin;
+  sim.step(0.05);
+  assert.equal(stop.departed, true, 'Train should depart once dwell and timetable conditions are satisfied');
+  assert.equal(train.doorsOpen, false);
+});
