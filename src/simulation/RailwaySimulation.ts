@@ -751,8 +751,19 @@ export class RailwaySimulation {
       t.guardChecklist.boardingComplete;
 
     // Dispatch is only valid after every readiness item is confirmed and the
-    // train is stationary at a station with its doors closed.
-    if (!checklistComplete || !t.currentStationId || t.doorsOpen || Math.abs(t.speedMps) >= 0.2) {
+    // train is stationary at its scheduled platform with its doors closed.
+    const station = t.currentStationId ? getStationById(t.currentStationId) : null;
+    const scheduledStop = t.timetable[t.nextStopIndex];
+    const platformStopZ = station ? station.zCenter + t.direction * 32 : Number.NaN;
+    const atAssignedPlatform =
+      Boolean(station && scheduledStop && scheduledStop.stationId === station.id) &&
+      Math.abs(t.z - platformStopZ) < 28;
+    if (
+      !checklistComplete ||
+      !atAssignedPlatform ||
+      t.doorsOpen ||
+      Math.abs(t.speedMps) >= 0.2
+    ) {
       return false;
     }
 
