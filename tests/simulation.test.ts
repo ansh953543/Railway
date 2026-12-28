@@ -324,3 +324,20 @@ test('AI train resets timetable records when it loops to the corridor origin', (
     !stop.departed && stop.actualArrivalMin === undefined && stop.actualDepartureMin === undefined
   ));
 });
+
+test('player arrival updates the train delay against its scheduled arrival', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const stop = train.timetable[0];
+
+  train.z = 552;
+  train.speedMps = 0;
+  train.doorsOpen = true;
+  train.isPlayerControlled = true;
+  train.guardReady = true;
+  stop.actualArrivalMin = undefined;
+  sim.simTimeMinutes = 510;
+
+  sim.step(0.05);
+  assert.ok(train.delayMinutes >= 4.9, 'Five minutes late should be reflected in the train delay');
+});
