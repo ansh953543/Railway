@@ -504,12 +504,20 @@ export class RailwaySimulation {
     train.status = train.delayMinutes > 3 ? 'DELAYED' : 'RUNNING';
   }
 
-  public setSignalOverride(signalId: string, override: 'auto' | 'hold_red' | 'force_green') {
+  public setSignalOverride(signalId: string, override: 'auto' | 'hold_red' | 'force_green'): boolean {
     const sig = this.signals.find((s) => s.id === signalId);
-    if (sig) {
-      sig.manualOverride = override;
-      this.updateSignalsAndConflicts();
+    if (!sig) return false;
+
+    // Recalculate occupancy before accepting a manual clear. A signal must
+    // never be forced green when its block or the protected approach is unsafe.
+    this.updateSignalsAndConflicts();
+    if (override === 'force_green' && (this.globalHold || sig.autoAspect !== 'green')) {
+      return false;
     }
+
+    sig.manualOverride = override;
+    this.updateSignalsAndConflicts();
+    return true;
   }
 
   private syncTrackRouting(train: TrainEntity) {
