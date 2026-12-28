@@ -45,9 +45,9 @@ async function connectClient(name, role) {
 const first = await connectClient('CI Loco Pilot', 'loco_pilot');
 const clients = [first];
 try {
+  const twoPlayers = waitForMessage(first, (message) => message.type === 'players' && message.players.length === 2, 'two-player presence update');
   const second = await connectClient('CI Station Master', 'station_master');
   clients.push(second);
-  const twoPlayers = waitForMessage(first, (message) => message.type === 'players' && message.players.length === 2, 'two-player presence update');
   await twoPlayers;
 
   const third = await connectClient('CI Operations Manager', 'ops_manager');
