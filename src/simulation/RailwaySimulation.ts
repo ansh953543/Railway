@@ -442,7 +442,7 @@ export class RailwaySimulation {
             if (this.onHornCb) this.onHornCb(train);
           }
 
-          if (stoppedAtScheduledPlatform) train.status = 'AT_PLATFORM';
+          if (stoppedAtScheduledPlatform) train.status = train.guardReady ? 'AT_PLATFORM' : 'WAITING_GUARD';
         }
       }
     }
