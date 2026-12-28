@@ -421,6 +421,7 @@ export class RailwaySimulation {
 
           if (stoppedAtScheduledPlatform && scheduledStop.actualArrivalMin === undefined) {
             scheduledStop.actualArrivalMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - scheduledStop.scheduledArrivalMin);
             this.announceAtStation(
               scheduledStation.id,
               `Train number ${train.number}, ${train.name}, has arrived at Platform ${scheduledStop.platformNumber}.`
@@ -434,6 +435,7 @@ export class RailwaySimulation {
             Math.abs(train.speedMps) > 0.5
           ) {
             scheduledStop.actualDepartureMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - scheduledStop.scheduledDepartureMin);
             scheduledStop.departed = true;
             train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
             train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
@@ -545,6 +547,7 @@ export class RailwaySimulation {
 
           if (nextStop.actualArrivalMin === undefined) {
             nextStop.actualArrivalMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - nextStop.scheduledArrivalMin);
             train.dwellRemainingSec = nextStop.dwellSeconds;
             this.announceAtStation(
               st.id,
@@ -561,6 +564,7 @@ export class RailwaySimulation {
             train.doorsOpen = false;
             nextStop.departed = true;
             nextStop.actualDepartureMin = this.simTimeMinutes;
+            train.delayMinutes = Math.max(0, this.simTimeMinutes - nextStop.scheduledDepartureMin);
             train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
             train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
             train.status = 'RUNNING';
