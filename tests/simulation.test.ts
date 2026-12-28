@@ -156,3 +156,43 @@ test('AI train stops before a red signal instead of passing it at speed', () => 
   assert.ok(Math.abs(train.speedMps) < 0.6, 'AI train must come to a stop');
   assert.equal(train.status, 'HELD_AT_SIGNAL');
 });
+
+test('passenger boarding reduces the station queue and increases train occupancy', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const crowd = sim.stations.find((item) => item.stationId === 'ndls')!;
+
+  train.z = 552;
+  train.speedMps = 0;
+  train.throttleNotch = 0;
+  train.brakePercent = 25;
+  train.doorsOpen = true;
+  train.isPlayerControlled = true;
+  train.passengersOnboard = 0;
+  crowd.waitingPassengers = 100;
+
+  for (let frame = 0; frame < 100; frame += 1) sim.step(0.05);
+
+  assert.ok(train.passengersOnboard > 0, 'Passengers should board the stopped train');
+  assert.ok(crowd.waitingPassengers < 100, 'Boarding should reduce the station queue');
+});
+
+test('passenger alighting reduces train occupancy', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const crowd = sim.stations.find((item) => item.stationId === 'ndls')!;
+
+  train.z = 552;
+  train.speedMps = 0;
+  train.throttleNotch = 0;
+  train.brakePercent = 25;
+  train.doorsOpen = true;
+  train.isPlayerControlled = true;
+  train.passengersOnboard = 100;
+  crowd.waitingPassengers = 0;
+
+  for (let frame = 0; frame < 100; frame += 1) sim.step(0.05);
+
+  assert.ok(train.passengersOnboard < 100, 'Passengers should alight from the stopped train');
+  assert.ok(crowd.alightingNow > 0, 'Station should show active alighting flow');
+});
