@@ -217,9 +217,12 @@ export class RailwaySimulation {
           sig.aspect = 'red';
         } else if (sig.manualOverride === 'hold_red') {
           sig.aspect = 'red';
-        } else if (sig.manualOverride === 'force_green') {
+        } else if (sig.manualOverride === 'force_green' && sig.autoAspect === 'green') {
           sig.aspect = 'green';
         } else {
+          // A previously cleared signal must return to automatic protection if
+          // occupancy or a downstream restriction makes the route unsafe.
+          if (sig.manualOverride === 'force_green') sig.manualOverride = 'auto';
           sig.aspect = sig.autoAspect;
         }
       }
@@ -282,7 +285,7 @@ export class RailwaySimulation {
 
     // Run independent AI driver for non-player trains
     if (!train.isPlayerControlled) {
-      this.runAiDriver(train, dt, limitKmh, nextSig, distanceM);
+      this.runAiDriver(train, dt, limitKmh, nextSig, distanceM, grip);
     }
 
     // Power check (electric loco needs pantograph up)
@@ -414,7 +417,8 @@ export class RailwaySimulation {
     dt: number,
     limitKmh: number,
     nextSig: SignalState | null,
-    distanceM: number
+    distanceM: number,
+    grip: number
   ) {
     // Check if held by control or global hold
     if (train.heldByControl || this.globalHold) {
@@ -424,13 +428,30 @@ export class RailwaySimulation {
       return;
     }
 
-    // Check red signal ahead
-    if (nextSig && nextSig.aspect === 'red' && distanceM < 220) {
-      const stopFactor = distanceM < 45 ? 95 : Math.max(25, (1 - distanceM / 220) * 85);
-      train.throttleNotch = 0;
-      train.brakePercent = stopFactor;
-      train.status = 'HELD_AT_SIGNAL';
-      return;
+    const spec = LOCO_SPECS[train.locoModel];
+    const currentMps = Math.abs(train.speedMps);
+    const serviceBrakeDecel = Math.max(0.4, spec.brakeMps2 * (0.85 + grip * 0.25));
+
+    // Calculate a braking curve instead of waiting until a fixed 220 m
+    // distance. Fast trains need substantially more room to stop safely.
+    if (nextSig && nextSig.aspect === 'red') {
+      const safeBufferM = 12;
+      const stoppingDistanceM = (currentMps * currentMps) / (2 * serviceBrakeDecel) + 55;
+      if (distanceM <= stoppingDistanceM + 35) {
+        const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distanceM - safeBufferM));
+        train.throttleNotch = 0;
+        if (currentMps > targetMps + 0.35) {
+          train.brakePercent = Math.min(100, Math.max(20, 20 + (currentMps - targetMps) * 40));
+          train.status = 'APPROACHING';
+        } else if (distanceM <= safeBufferM + 2 && currentMps < 0.45) {
+          train.brakePercent = 65;
+          train.status = 'HELD_AT_SIGNAL';
+        } else {
+          train.brakePercent = 0;
+          train.status = 'APPROACHING';
+        }
+        return;
+      }
     }
 
     const nextStop = train.timetable[train.nextStopIndex];
@@ -469,16 +490,18 @@ export class RailwaySimulation {
           return;
         }
 
-        // Approaching scheduled stop: smoothly decelerate (always ensure doors are closed!)
-        if (distToStop > 0 && distToStop < 260) {
+        // Approach each timetable stop using the locomotive's service-brake
+        // capability, rather than a fixed short-distance braking trigger.
+        const stopBufferM = 8;
+        const stoppingDistanceM = (currentMps * currentMps) / (2 * serviceBrakeDecel) + 45;
+        if (distToStop > 0 && distToStop <= stoppingDistanceM + 40) {
           train.doorsOpen = false;
-          const desiredKmh = Math.max(10, Math.min(limitKmh, distToStop * 0.28));
-          const curKmh = Math.abs(train.speedMps) * 3.6;
-          if (curKmh > desiredKmh + 2) {
+          const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distToStop - stopBufferM));
+          if (currentMps > targetMps + 0.4) {
             train.throttleNotch = 0;
-            train.brakePercent = Math.min(85, (curKmh - desiredKmh) * 4 + 25);
+            train.brakePercent = Math.min(100, Math.max(20, 20 + (currentMps - targetMps) * 40));
           } else {
-            train.throttleNotch = curKmh < desiredKmh - 2 ? 3 : 0;
+            train.throttleNotch = currentMps < targetMps - 1.5 ? 3 : 0;
             train.brakePercent = 0;
           }
           train.status = 'APPROACHING';
