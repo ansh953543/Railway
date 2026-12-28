@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", sans-serif;
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: #090e14;
+    color: #e5ebf2;
+    font-family: "Plus Jakarta Sans", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  button,
+  select,
+  input {
+    font-family: inherit;
+  }
+}
+
+:root {
+  --ir-bg-base: #0a0f14;
+  --ir-bg-panel: #0e141b;
+  --ir-bg-recess: #080c11;
+  --ir-border: #253240;
+  --ir-border-strong: #37495c;
+  --ir-text: #e5ebf2;
+  --ir-muted: #8496a9;
+  --ir-amber: #d97706;
+  --ir-green: #16a34a;
+  --ir-red: #dc2626;
+}
+
+.font-display {
+  font-family: "Barlow Condensed", sans-serif;
+}
+
+.font-mono-nums {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Slim industrial scrollbars for interlocking tables and manifests */
+.rail-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.rail-scroll::-webkit-scrollbar-track {
+  background: #080c11;
+}
+.rail-scroll::-webkit-scrollbar-thumb {
+  background: #2f3e4f;
+  border-radius: 1px;
+}
+.rail-scroll::-webkit-scrollbar-thumb:hover {
+  background: #d97706;
+}
+
+/* Range sliders styled like flat locomotive control desk levers */
+input[type="range"].rail-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].rail-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 1px;
+  background: #273545;
+}
+input[type="range"].rail-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 20px;
+  border-radius: 1px;
+  background: #d97706;
+  border: 1px solid #090e14;
+  margin-top: -8px;
+}
+input[type="range"].rail-slider.brake-slider::-webkit-slider-thumb {
+  background: #dc2626;
+}
+input[type="range"].rail-slider:focus-visible {
+  outline: 1px solid #d97706;
+  outline-offset: 2px;
+}

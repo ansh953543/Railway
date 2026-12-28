@@ -1,0 +1,6 @@
+{
+  "name": "Bharat Rail 3D — Indian Railways Simulator",
+  "description": "Advanced 3D Indian Railways simulator with Loco Pilot, Station Master, Train Guard, TTE, and Operations Manager careers, independent AI trains, passenger simulation, weather, day/night cycle, and multiplayer room architecture.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
