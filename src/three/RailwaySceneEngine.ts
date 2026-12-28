@@ -46,6 +46,8 @@ export class RailwaySceneEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
+  private isMobile: boolean;
+  private lastMobileFrameTime = 0;
   private maxAniso: number;
 
   private sunLight: THREE.DirectionalLight;
@@ -88,6 +90,7 @@ export class RailwaySceneEngine {
   ) {
     this.container = container;
     this.onTickCallback = onTick;
+    this.isMobile = window.matchMedia('(max-width: 768px)').matches || navigator.maxTouchPoints > 0;
 
     // Detect software WebGL via GPU renderer string
     this.isSoftwareGl = (() => {
@@ -101,14 +104,16 @@ export class RailwaySceneEngine {
     })();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, this.isMobile ? 1.25 : 1.75)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isMobile;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.maxAniso = this.renderer.capabilities.getMaxAnisotropy();
 
@@ -167,8 +172,8 @@ export class RailwaySceneEngine {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
     this.sunLight.position.set(110, 140, 80);
-    this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.castShadow = !this.isSoftwareGl && !this.isMobile;
+    this.sunLight.shadow.mapSize.set(this.isMobile ? 512 : 1024, this.isMobile ? 512 : 1024);
     this.sunLight.shadow.camera.left = -90;
     this.sunLight.shadow.camera.right = 90;
     this.sunLight.shadow.camera.top = 90;
@@ -188,7 +193,7 @@ export class RailwaySceneEngine {
     this.buildTrains(initialSnapshot.trains);
 
     // Pre-warm shaders once on real GPUs
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isMobile) {
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -631,7 +636,16 @@ export class RailwaySceneEngine {
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     dom.addEventListener('wheel', onWheel, { passive: true });
+    const onVisibilityChange = () => {
+      if (!document.hidden && !this.disposed && this.frameId === 0) {
+        this.clock.start();
+        this.lastMobileFrameTime = 0;
+        this.frameId = requestAnimationFrame(this.loop);
+      }
+    };
+
     window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     this.cleanupEvents = () => {
       dom.removeEventListener('pointerdown', onPointerDown);
@@ -639,6 +653,7 @@ export class RailwaySceneEngine {
       window.removeEventListener('pointerup', onPointerUp);
       dom.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }
 
@@ -909,6 +924,17 @@ export class RailwaySceneEngine {
 
   private loop = () => {
     if (this.disposed) return;
+    if (document.hidden) {
+      this.frameId = 0;
+      return;
+    }
+
+    const now = performance.now();
+    if (this.isMobile && now - this.lastMobileFrameTime < 33) {
+      this.frameId = requestAnimationFrame(this.loop);
+      return;
+    }
+    this.lastMobileFrameTime = now;
     const dt = Math.min(this.clock.getDelta(), 0.08);
     this.elapsed += dt;
 
