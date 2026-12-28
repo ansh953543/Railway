@@ -470,31 +470,36 @@ export class RailwaySimulation {
         const stopZ = st.zCenter + train.direction * 32;
         const distToStop = (stopZ - train.z) * train.direction;
 
-        // Already stopped at platform
+        // Dwell at the platform and respect the scheduled departure time.
         if (Math.abs(distToStop) < 28 && Math.abs(train.speedMps) < 0.6) {
           train.speedMps = 0;
           train.throttleNotch = 0;
           train.brakePercent = 45;
           train.doorsOpen = !train.isFreight;
           train.status = 'AT_PLATFORM';
-          if (train.dwellRemainingSec <= 0) {
-            train.dwellRemainingSec = nextStop.dwellSeconds;
+
+          if (nextStop.actualArrivalMin === undefined) {
             nextStop.actualArrivalMin = this.simTimeMinutes;
+            train.dwellRemainingSec = nextStop.dwellSeconds;
             this.announceAtStation(
               st.id,
               `Train number ${train.number}, ${train.name}, is arriving at Platform ${nextStop.platformNumber}.`
             );
-          } else {
-            train.dwellRemainingSec -= dt;
-            if (train.dwellRemainingSec <= 0) {
-              train.doorsOpen = false;
-              nextStop.departed = true;
-              nextStop.actualDepartureMin = this.simTimeMinutes;
-              train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
-              train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
-              train.status = 'RUNNING';
-              if (this.onHornCb) this.onHornCb(train);
-            }
+          }
+
+          if (train.dwellRemainingSec > 0) {
+            train.dwellRemainingSec = Math.max(0, train.dwellRemainingSec - dt);
+          }
+
+          const departureTimeReached = this.simTimeMinutes >= nextStop.scheduledDepartureMin;
+          if (train.dwellRemainingSec <= 0 && departureTimeReached) {
+            train.doorsOpen = false;
+            nextStop.departed = true;
+            nextStop.actualDepartureMin = this.simTimeMinutes;
+            train.nextStopIndex = Math.min(train.timetable.length - 1, train.nextStopIndex + 1);
+            train.assignedPlatform = train.timetable[train.nextStopIndex]?.platformNumber ?? train.assignedPlatform;
+            train.status = 'RUNNING';
+            if (this.onHornCb) this.onHornCb(train);
           }
           return;
         }
