@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - visual-overhaul
+      - full-rebuild
   pull_request:
     branches:
       - main
