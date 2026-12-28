@@ -295,3 +295,32 @@ test('Guard cannot dispatch a train that is stopped away from its scheduled plat
   assert.equal(sim.dispatchFromGuard(train.id), false);
   assert.equal(train.guardReady, false);
 });
+
+test('AI train resets timetable records when it loops to the corridor origin', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-22436')!;
+
+  train.isPlayerControlled = false;
+  train.z = 99999;
+  train.speedMps = 10;
+  train.guardReady = true;
+  train.nextStopIndex = train.timetable.length - 1;
+  train.dwellRemainingSec = 4;
+  train.currentStationId = 'pryj';
+  train.doorsOpen = true;
+  train.timetable.forEach((stop) => {
+    stop.departed = true;
+    stop.actualArrivalMin = 500;
+    stop.actualDepartureMin = 501;
+  });
+
+  sim.step(0.05);
+
+  assert.equal(train.z, 260);
+  assert.equal(train.nextStopIndex, 0);
+  assert.equal(train.dwellRemainingSec, 0);
+  assert.equal(train.currentStationId, null);
+  assert.ok(train.timetable.every((stop) =>
+    !stop.departed && stop.actualArrivalMin === undefined && stop.actualDepartureMin === undefined
+  ));
+});
