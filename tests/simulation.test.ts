@@ -77,3 +77,12 @@ test('simulation keeps train positions and speeds finite during a sustained run'
     assert.ok(Number.isFinite(train.speedMps), `Train ${train.number} has a non-finite speed`);
   }
 });
+
+test('signal cannot be forced green when its protected block is occupied', () => {
+  const sim = new RailwaySimulation();
+  const occupiedSignal = sim.signals.find((signal) => signal.occupiedByTrainId !== null);
+
+  assert.ok(occupiedSignal, 'Expected an initially occupied signal block');
+  assert.equal(sim.setSignalOverride(occupiedSignal.id, 'force_green'), false);
+  assert.equal(occupiedSignal.aspect, 'red');
+});
