@@ -732,6 +732,38 @@ export class RailwaySimulation {
     rec.enquiryAnswered = true;
   }
 
+  public applySnapshot(snapshot: SimulationSnapshot) {
+    const preferredTrainId = this.activeTrainId;
+    const preferredStationId = this.activeStationId;
+
+    this.simTimeMinutes = snapshot.simTimeMinutes;
+    this.timeScale = snapshot.timeScale;
+    this.paused = snapshot.paused;
+    this.weather = snapshot.weather;
+    this.globalHold = snapshot.globalHold;
+    this.stations = snapshot.stations.map((station) => ({ ...station }));
+    this.signals = snapshot.signals.map((signal) => ({ ...signal }));
+    this.trains = snapshot.trains.map((train) => ({
+      ...train,
+      guardChecklist: { ...train.guardChecklist },
+      timetable: train.timetable.map((stop) => ({ ...stop })),
+    }));
+    this.radioLog = snapshot.radioLog.map((message) => ({ ...message }));
+    this.announcements = snapshot.announcements.map((event) => ({ ...event }));
+    this.conflictWarnings = [...snapshot.conflictWarnings];
+    this.tteRecords = snapshot.tteRecords.map((record) => ({ ...record }));
+    this.tteRevenueInr = snapshot.tteRevenueInr;
+    this.tteInspectedCount = snapshot.tteInspectedCount;
+
+    // The active camera/selection is local to each player, not shared room state.
+    this.activeTrainId = this.trains.some((train) => train.id === preferredTrainId)
+      ? preferredTrainId
+      : snapshot.activeTrainId;
+    this.activeStationId = this.stations.some((station) => station.stationId === preferredStationId)
+      ? preferredStationId
+      : snapshot.activeStationId;
+  }
+
   public getSnapshot(): SimulationSnapshot {
     return {
       simTimeMinutes: this.simTimeMinutes,
