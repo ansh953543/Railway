@@ -388,16 +388,23 @@ export class RailwaySimulation {
       }
     }
 
-    // Simulate passenger boarding/alighting when stopped at platform with doors open
+    // Simulate actual passenger turnover while a passenger train is stopped
+    // with its doors open. Boarding draws down the station queue; alighting
+    // frees capacity and returns a small share of passengers to the platform.
     if (train.currentStationId && Math.abs(train.speedMps) < 0.2 && train.doorsOpen && !train.isFreight) {
       const crowd = this.stations.find((s) => s.stationId === train.currentStationId);
       if (crowd) {
-        const flow = Math.min(4, Math.max(0.5, crowd.waitingPassengers * 0.04)) * dt;
-        crowd.boardingNow = Math.min(18, crowd.boardingNow + flow * 2);
-        crowd.alightingNow = Math.min(14, crowd.alightingNow + flow * 1.2);
-        train.passengersOnboard = Math.min(
-          train.passengerCapacity,
-          Math.max(40, Math.round(train.passengersOnboard + flow * 0.4))
+        const boardingRate = Math.min(3.5, Math.max(0.4, crowd.waitingPassengers * 0.025));
+        const alightingRate = Math.min(2.5, Math.max(0.25, train.passengersOnboard * 0.012));
+        const boarding = Math.min(crowd.waitingPassengers, boardingRate * dt);
+        const alighting = Math.min(train.passengersOnboard, alightingRate * dt);
+
+        crowd.waitingPassengers = Math.max(0, crowd.waitingPassengers - boarding + alighting * 0.25);
+        crowd.boardingNow = Math.min(18, crowd.boardingNow + boarding * 3.5);
+        crowd.alightingNow = Math.min(14, crowd.alightingNow + alighting * 3.5);
+        train.passengersOnboard = Math.max(
+          0,
+          Math.min(train.passengerCapacity, train.passengersOnboard + boarding - alighting)
         );
       }
     }
