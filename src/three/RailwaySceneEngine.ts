@@ -566,6 +566,17 @@ export class RailwaySceneEngine {
     const cityMatA = new THREE.MeshStandardMaterial({ map: cityTexA, roughness: 0.84 });
     const cityMatB = new THREE.MeshStandardMaterial({ map: cityTexB, roughness: 0.86 });
 
+    // Indian railway-colony roof details: shared instanced water tanks add
+    // recognizable rooftop silhouettes without spawning dozens of draw calls.
+    const roofTankGeo = new THREE.CylinderGeometry(0.9, 0.96, 1.35, 12);
+    const roofTankMat = new THREE.MeshStandardMaterial({
+      color: 0x65736d,
+      roughness: 0.72,
+      metalness: 0.18,
+    });
+    const roofTanks = new THREE.InstancedMesh(roofTankGeo, roofTankMat, 120);
+    let roofTankIndex = 0;
+
     STATIONS.forEach((st) => {
       const buildingCount = st.isMajor ? 22 : 6;
       for (let i = 0; i < buildingCount; i++) {
@@ -581,8 +592,26 @@ export class RailwaySceneEngine {
         );
         bldg.position.set(side * dist, bh / 2, bz);
         this.scene.add(bldg);
+
+        if (roofTankIndex < roofTanks.count && Math.random() > 0.32) {
+          this.dummyObj.position.set(
+            side * dist + (Math.random() - 0.5) * bw * 0.34,
+            bh + 0.72,
+            bz + (Math.random() - 0.5) * bd * 0.34
+          );
+          this.dummyObj.rotation.set(0, Math.random() * Math.PI, 0);
+          const tankScale = 0.72 + Math.random() * 0.42;
+          this.dummyObj.scale.set(tankScale, tankScale, tankScale);
+          this.dummyObj.updateMatrix();
+          roofTanks.setMatrixAt(roofTankIndex++, this.dummyObj.matrix);
+        }
       }
     });
+
+    roofTanks.count = roofTankIndex;
+    roofTanks.instanceMatrix.needsUpdate = true;
+    roofTanks.computeBoundingSphere();
+    this.scene.add(roofTanks);
   }
 
   private buildPassengers() {
