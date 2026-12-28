@@ -643,33 +643,45 @@ export class RailwaySimulation {
     }
   }
 
-  public dispatchFromGuard(trainId: string) {
+  public dispatchFromGuard(trainId: string): boolean {
     const t = this.trains.find((tr) => tr.id === trainId);
-    if (!t) return;
-    t.doorsOpen = false;
-    t.guardChecklist = {
-      brakesTested: true,
-      doorsClosed: true,
-      tailLampLit: true,
-      lineClearConfirmed: true,
-      boardingComplete: true,
-    };
+    if (!t) return false;
+
+    const checklistComplete =
+      t.guardChecklist.brakesTested &&
+      t.guardChecklist.doorsClosed &&
+      t.guardChecklist.tailLampLit &&
+      t.guardChecklist.lineClearConfirmed &&
+      t.guardChecklist.boardingComplete;
+
+    // Dispatch is only valid after every readiness item is confirmed and the
+    // train is stationary at a station with its doors closed.
+    if (!checklistComplete || !t.currentStationId || t.doorsOpen || Math.abs(t.speedMps) >= 0.2) {
+      return false;
+    }
+
     t.guardReady = true;
     t.brakePercent = 0;
-    if (Math.abs(t.speedMps) < 0.2) {
-      t.status = 'AT_PLATFORM';
-    }
+    t.status = 'AT_PLATFORM';
     this.addRadioMessage(
       `${t.number} Guard`,
       'guard',
-      `All Right! Green flag shown for ${t.number} ${t.name}. Clear to proceed.`
+      `All Right! Guard readiness confirmed for ${t.number} ${t.name}. Awaiting the driver's departure procedure.`
     );
     if (this.onHornCb) this.onHornCb(t);
+    return true;
   }
 
   public inspectPassenger(passengerId: string, action: 'verify' | 'fine' | 'upgrade') {
     const rec = this.tteRecords.find((p) => p.id === passengerId);
     if (!rec) return;
+    // Prevent repeated button presses from issuing the same action or
+    // crediting the same fine/upgrade more than once.
+    if (action === 'fine' && rec.status === 'FINED') return;
+    if (action === 'upgrade' && rec.status === 'CONFIRMED') return;
+    if (action === 'verify' && rec.status === 'VERIFIED') return;
+    if (rec.status === 'FINED' || rec.status === 'VERIFIED') return;
+
     if (!rec.checked) {
       this.tteInspectedCount += 1;
       rec.checked = true;
@@ -681,6 +693,7 @@ export class RailwaySimulation {
       this.tteRevenueInr += charge;
       rec.status = 'FINED';
     } else if (action === 'upgrade') {
+      if (rec.status !== 'RAC' && rec.status !== 'WL') return;
       rec.status = 'CONFIRMED';
       rec.coach = 'A1';
       rec.berth = '21 LB';
