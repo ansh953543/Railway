@@ -306,6 +306,20 @@ async function startServer() {
               denyAction(ws, 'train_hold', 'Only Station Masters and Operations Managers can hold or release trains.');
               break;
             }
+            if (msg.reverser === 1 || msg.reverser === 0 || msg.reverser === -1) {
+              if (Math.abs(train.speedMps) > 1 && msg.reverser !== train.reverser) {
+                denyAction(ws, 'reverser', 'Bring the train to a stop before changing direction.');
+                break;
+              }
+            }
+            if (msg.doorsOpen === true && Math.abs(train.speedMps) > 0.55) {
+              denyAction(ws, 'doors', 'The train must be stopped before its doors can be opened.');
+              break;
+            }
+            if (msg.pantographUp === true && LOCO_SPECS[train.locoModel].type === 'Diesel') {
+              denyAction(ws, 'pantograph', 'This diesel locomotive does not use an overhead electric pantograph.');
+              break;
+            }
 
             const patch: Record<string, unknown> = {};
             if (typeof msg.throttleNotch === 'number') {
@@ -324,24 +338,12 @@ async function startServer() {
               train.isPlayerControlled = true;
             }
             if (msg.reverser === 1 || msg.reverser === 0 || msg.reverser === -1) {
-              if (Math.abs(train.speedMps) > 1 && msg.reverser !== train.reverser) {
-                denyAction(ws, 'reverser', 'Bring the train to a stop before changing direction.');
-                break;
-              }
               train.reverser = msg.reverser;
               patch.reverser = train.reverser;
               train.isPlayerControlled = true;
             }
             for (const key of ['headlightOn', 'wipersOn', 'pantographUp', 'sanderOn', 'doorsOpen'] as const) {
               if (typeof msg[key] === 'boolean') {
-                if (key === 'doorsOpen' && msg[key] && Math.abs(train.speedMps) > 0.55) {
-                  denyAction(ws, 'doors', 'The train must be stopped before its doors can be opened.');
-                  break;
-                }
-                if (key === 'pantographUp' && msg[key] && LOCO_SPECS[train.locoModel].type === 'Diesel') {
-                  denyAction(ws, 'pantograph', 'This diesel locomotive does not use an overhead electric pantograph.');
-                  break;
-                }
                 train[key] = msg[key];
                 patch[key] = msg[key];
                 if (key !== 'doorsOpen') train.isPlayerControlled = true;
