@@ -37,7 +37,8 @@ async function connectClient(name, role) {
     roomId: 'CI-MULTIPLAYER',
     player: { id: 'pending', name, role, stationId: 'ndls', trainId: 't-12951' },
   }));
-  await welcome;
+  const initialState = await welcome;
+  assert.ok(initialState.snapshot?.trains?.length >= 6, 'Welcome must include the authoritative room snapshot');
   return socket;
 }
 
@@ -63,19 +64,19 @@ try {
   first.send(JSON.stringify({ type: 'chat', text: 'multiplayer smoke test', channel: 'CORRIDOR', timestampSimMin: 510 }));
   await chat;
 
-  const sync = waitForMessage(second, (message) => message.type === 'train_sync' && message.trainId === 't-12951');
+  const authoritativeState = waitForMessage(
+    second,
+    (message) => message.type === 'snapshot' &&
+      message.snapshot.trains.some((train) => train.id === 't-12951' && train.throttleNotch === 3)
+  );
   first.send(JSON.stringify({
-    type: 'train_sync',
+    type: 'train_control',
     trainId: 't-12951',
-    z: 600,
-    speedMps: 8,
     throttleNotch: 3,
     brakePercent: 0,
-    doorsOpen: false,
-    pantographUp: true,
-    trackLine: 'UP_MAIN',
+    emergencyBrake: false,
   }));
-  await sync;
+  await authoritativeState;
 
   const weather = waitForMessage(second, (message) => message.type === 'weather' && message.weather === 'rain');
   first.send(JSON.stringify({ type: 'weather', weather: 'rain' }));
@@ -87,7 +88,7 @@ try {
 
   assert.equal(first.readyState, WebSocket.OPEN);
   assert.equal(second.readyState, WebSocket.OPEN);
-  process.stdout.write('Multiplayer WebSocket smoke test passed: join, presence, chat, train sync, weather and global hold.\\n');
+  process.stdout.write('Multiplayer WebSocket smoke test passed: join, presence, chat, server-authoritative train controls, weather and global hold.\\n');
 } finally {
   first.close();
   second?.close();
