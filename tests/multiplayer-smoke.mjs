@@ -44,6 +44,7 @@ async function connectClient(name, role) {
 
 const first = await connectClient('CI Loco Pilot', 'loco_pilot');
 let second;
+let third;
 try {
   second = new WebSocket(endpoint);
   await new Promise((resolve, reject) => {
@@ -60,9 +61,23 @@ try {
   }));
   await Promise.all([welcomeSecond, twoPlayers]);
 
+  third = await connectClient('CI Operations Manager', 'ops_manager');
+
   const chat = waitForMessage(second, (message) => message.type === 'chat' && message.message.text === 'multiplayer smoke test', 'chat broadcast');
   first.send(JSON.stringify({ type: 'chat', text: 'multiplayer smoke test', channel: 'CORRIDOR', timestampSimMin: 510 }));
   await chat;
+
+  const deniedWeather = waitForMessage(first, (message) => message.type === 'action_denied' && message.action === 'weather', 'Loco Pilot weather permission denial');
+  first.send(JSON.stringify({ type: 'weather', weather: 'rain' }));
+  await deniedWeather;
+
+  const deniedControl = waitForMessage(second, (message) => message.type === 'action_denied' && message.action === 'train_control', 'Station Master train-control permission denial');
+  second.send(JSON.stringify({ type: 'train_control', trainId: 't-12951', throttleNotch: 7 }));
+  await deniedControl;
+
+  const signal = waitForMessage(first, (message) => message.type === 'signal_override' && message.signalId === 'SIG-U1', 'Station Master signal command');
+  second.send(JSON.stringify({ type: 'signal_override', signalId: 'SIG-U1', override: 'hold_red' }));
+  await signal;
 
   const authoritativeState = waitForMessage(
     second,
@@ -79,18 +94,20 @@ try {
   }));
   await authoritativeState;
 
-  const weather = waitForMessage(second, (message) => message.type === 'weather' && message.weather === 'rain', 'weather broadcast');
-  first.send(JSON.stringify({ type: 'weather', weather: 'rain' }));
+  const weather = waitForMessage(second, (message) => message.type === 'weather' && message.weather === 'rain', 'Operations Manager weather broadcast');
+  third.send(JSON.stringify({ type: 'weather', weather: 'rain' }));
   await weather;
 
-  const hold = waitForMessage(second, (message) => message.type === 'global_hold' && message.hold === true, 'global hold broadcast');
-  first.send(JSON.stringify({ type: 'global_hold', hold: true }));
+  const hold = waitForMessage(second, (message) => message.type === 'global_hold' && message.hold === true, 'Operations Manager global hold broadcast');
+  third.send(JSON.stringify({ type: 'global_hold', hold: true }));
   await hold;
 
   assert.equal(first.readyState, WebSocket.OPEN);
   assert.equal(second.readyState, WebSocket.OPEN);
-  process.stdout.write('Multiplayer WebSocket smoke test passed: join, presence, chat, server-authoritative train controls, weather and global hold.\\n');
+  assert.equal(third.readyState, WebSocket.OPEN);
+  process.stdout.write('Multiplayer WebSocket smoke test passed: role permissions, chat, server-authoritative train controls, signals, weather and global hold.\\n');
 } finally {
   first.close();
   second?.close();
+  third?.close();
 }
