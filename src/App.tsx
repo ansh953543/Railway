@@ -245,7 +245,11 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!started) return;
-      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, select, textarea, [contenteditable="true"]')) return;
+      const key = e.key.toLowerCase();
+      const drivingKeys = ['w', 'arrowup', 's', 'arrowdown', ' ', 'b', 'e', 'h', 'l', 'v', 'p', 'd'];
+      if (role !== 'loco_pilot' && drivingKeys.includes(key)) return;
       const sim = simRef.current;
       if (!sim) return;
       const tr = sim.trains.find((t) => t.id === sim.activeTrainId);
