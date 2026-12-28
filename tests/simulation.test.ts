@@ -138,7 +138,7 @@ test('AI train stops before a red signal instead of passing it at speed', () => 
 
   train.trackLine = 'UP_MAIN';
   train.direction = 1;
-  train.z = 315;
+  train.z = 500;
   train.speedMps = 20;
   train.throttleNotch = 4;
   train.brakePercent = 0;
