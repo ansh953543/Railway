@@ -291,8 +291,9 @@ export class RailwaySimulation {
     // Power check (electric loco needs pantograph up)
     const hasTraction =
       spec.type === 'Diesel' ? true : train.pantographUp;
+    const guardHold = Boolean(train.currentStationId && !train.guardReady);
     const effectiveThrottle =
-      !train.emergencyBrake && !train.heldByControl && !this.globalHold && hasTraction && !train.doorsOpen
+      !train.emergencyBrake && !train.heldByControl && !this.globalHold && !guardHold && hasTraction && !train.doorsOpen
         ? train.throttleNotch / 8
         : 0;
 
@@ -301,7 +302,9 @@ export class RailwaySimulation {
     const brakeForce =
       train.emergencyBrake
         ? spec.brakeMps2 * 1.9
-        : (train.brakePercent / 100) * spec.brakeMps2 * (0.85 + grip * 0.25);
+        : guardHold
+          ? spec.brakeMps2 * 0.65
+          : (train.brakePercent / 100) * spec.brakeMps2 * (0.85 + grip * 0.25);
     const drag = train.speedMps * 0.0085 + (train.speedMps * train.speedMps) * 0.00012;
 
     const dirSign = train.reverser === 0 ? 0 : train.reverser;
@@ -470,6 +473,14 @@ export class RailwaySimulation {
       train.throttleNotch = 0;
       train.brakePercent = 65;
       train.status = 'HELD_AT_SIGNAL';
+      return;
+    }
+
+    // A train at a station cannot depart until the Guard has confirmed readiness.
+    if (!train.guardReady && train.currentStationId) {
+      train.throttleNotch = 0;
+      train.brakePercent = 65;
+      train.status = 'WAITING_GUARD';
       return;
     }
 
