@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RailwaySimulation } from '../src/simulation/RailwaySimulation';
+
+test('Guard cannot dispatch until every checklist item is complete', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+
+  assert.equal(sim.dispatchFromGuard(train.id), false);
+  assert.equal(train.guardReady, false);
+  assert.equal(train.guardChecklist.doorsClosed, false);
+
+  sim.updateGuardChecklist(train.id, {
+    brakesTested: true,
+    doorsClosed: true,
+    tailLampLit: true,
+    lineClearConfirmed: true,
+    boardingComplete: true,
+  });
+
+  assert.equal(train.doorsOpen, false);
+  assert.equal(sim.dispatchFromGuard(train.id), true);
+  assert.equal(train.guardReady, true);
+  assert.equal(train.status, 'AT_PLATFORM');
+});
+
+test('TTE fine action cannot credit the same passenger twice', () => {
+  const sim = new RailwaySimulation();
+
+  sim.inspectPassenger('p-6', 'fine');
+  const firstRevenue = sim.tteRevenueInr;
+  assert.ok(firstRevenue > 0);
+  assert.equal(sim.tteInspectedCount, 1);
+
+  sim.inspectPassenger('p-6', 'fine');
+  assert.equal(sim.tteRevenueInr, firstRevenue);
+  assert.equal(sim.tteInspectedCount, 1);
+});
+
+test('TTE upgrade action cannot credit the same upgrade twice', () => {
+  const sim = new RailwaySimulation();
+
+  sim.inspectPassenger('p-3', 'upgrade');
+  const firstRevenue = sim.tteRevenueInr;
+  assert.equal(sim.tteRecords.find((item) => item.id === 'p-3')?.status, 'CONFIRMED');
+
+  sim.inspectPassenger('p-3', 'upgrade');
+  assert.equal(sim.tteRevenueInr, firstRevenue);
+});
+
+test('manual signal hold remains red', () => {
+  const sim = new RailwaySimulation();
+  const signal = sim.signals[0];
+
+  sim.setSignalOverride(signal.id, 'hold_red');
+  assert.equal(signal.aspect, 'red');
+});
+
+test('global emergency hold forces every signal to red', () => {
+  const sim = new RailwaySimulation();
+  sim.globalHold = true;
+  sim.step(1 / 60);
+
+  assert.ok(sim.signals.length > 0);
+  assert.ok(sim.signals.every((signal) => signal.aspect === 'red'));
+});
+
+test('simulation keeps train positions and speeds finite during a sustained run', () => {
+  const sim = new RailwaySimulation();
+
+  for (let frame = 0; frame < 1200; frame += 1) {
+    sim.step(0.05);
+  }
+
+  for (const train of sim.trains) {
+    assert.ok(Number.isFinite(train.z), `Train ${train.number} has a non-finite position`);
+    assert.ok(Number.isFinite(train.speedMps), `Train ${train.number} has a non-finite speed`);
+  }
+});
