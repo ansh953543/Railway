@@ -442,7 +442,7 @@ export class RailwaySimulation {
     // Calculate a braking curve instead of waiting until a fixed 220 m
     // distance. Fast trains need substantially more room to stop safely.
     if (nextSig && nextSig.aspect === 'red') {
-      const safeBufferM = 12;
+      const safeBufferM = 35;
       const stoppingDistanceM = (currentMps * currentMps) / (2 * serviceBrakeDecel) + 55;
       if (distanceM <= stoppingDistanceM + 35) {
         const targetMps = Math.sqrt(2 * serviceBrakeDecel * Math.max(0, distanceM - safeBufferM));
