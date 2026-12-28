@@ -4,6 +4,7 @@ import fs from 'fs';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
+import { RailwaySimulation } from './src/simulation/RailwaySimulation';
 
 interface RoomPlayer {
   id: string;
@@ -31,6 +32,9 @@ interface RoomState {
   signalOverrides: Record<string, 'auto' | 'hold_red' | 'force_green'>;
   weather: 'clear' | 'rain' | 'fog' | 'storm';
   globalHold: boolean;
+  simulation: RailwaySimulation;
+  lastTick: number;
+  lastSnapshot: number;
 }
 
 const rooms = new Map<string, RoomState>();
@@ -39,6 +43,12 @@ function getOrCreateRoom(roomId: string): RoomState {
   const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'IR-MAIN';
   let room = rooms.get(safeId);
   if (!room) {
+    const simulation = new RailwaySimulation();
+    // The server owns AI movement. A train becomes player-driven only when a
+    // connected Loco Pilot is assigned to it.
+    simulation.trains.forEach((train) => {
+      train.isPlayerControlled = false;
+    });
     room = {
       id: safeId,
       players: new Map(),
@@ -46,6 +56,9 @@ function getOrCreateRoom(roomId: string): RoomState {
       signalOverrides: {},
       weather: 'clear',
       globalHold: false,
+      simulation,
+      lastTick: Date.now(),
+      lastSnapshot: 0,
     };
     rooms.set(safeId, room);
   }
@@ -64,6 +77,27 @@ function broadcast(room: RoomState, payload: unknown, exclude?: WebSocket) {
     }
   }
 }
+
+const simulationTicker = setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    const dt = Math.min(Math.max((now - room.lastTick) / 1000, 0), 0.08);
+    room.lastTick = now;
+    if (dt > 0) room.simulation.step(dt);
+
+    // A single authoritative snapshot stream keeps all players in the room on
+    // the same train positions, signal states, timetable and career records.
+    if (room.players.size > 0 && now - room.lastSnapshot >= 100) {
+      room.lastSnapshot = now;
+      broadcast(room, {
+        type: 'snapshot',
+        snapshot: room.simulation.getSnapshot(),
+        serverTime: now,
+      });
+    }
+  }
+}, 50);
+simulationTicker.unref?.();
 
 async function startServer() {
   const app = express();
@@ -105,6 +139,10 @@ async function startServer() {
             ws,
           };
           activeRoom.players.set(playerId, player);
+          if (player.role === 'loco_pilot') {
+            const controlledTrain = activeRoom.simulation.trains.find((train) => train.id === player.trainId);
+            if (controlledTrain) controlledTrain.isPlayerControlled = true;
+          }
 
           ws.send(
             JSON.stringify({
@@ -116,6 +154,7 @@ async function startServer() {
               signalOverrides: activeRoom.signalOverrides,
               weather: activeRoom.weather,
               globalHold: activeRoom.globalHold,
+              snapshot: activeRoom.simulation.getSnapshot(),
             })
           );
           broadcast(activeRoom, { type: 'players', players: publicPlayers(activeRoom) }, ws);
@@ -154,21 +193,22 @@ async function startServer() {
             break;
           }
 
-          case 'signal_override':
-            activeRoom.signalOverrides[String(msg.signalId)] = msg.override;
+          case 'signal_override': {
+            const signalId = String(msg.signalId || '');
+            const override = msg.override;
+            if (!['auto', 'hold_red', 'force_green'].includes(override)) break;
+            if (!activeRoom.simulation.setSignalOverride(signalId, override)) break;
+            activeRoom.signalOverrides[signalId] = override;
             broadcast(
               activeRoom,
-              {
-                type: 'signal_override',
-                signalId: msg.signalId,
-                override: msg.override,
-                actor: self.name,
-              },
+              { type: 'signal_override', signalId, override, actor: self.name },
               ws
             );
             break;
+          }
 
           case 'platform_assign':
+            activeRoom.simulation.assignPlatform(String(msg.trainId), String(msg.stationId), Number(msg.platformNumber));
             broadcast(
               activeRoom,
               {
@@ -182,71 +222,113 @@ async function startServer() {
             );
             break;
 
-          case 'announcement':
-            broadcast(
-              activeRoom,
-              {
-                type: 'announcement',
-                event: {
-                  id: `ann-net-${Date.now()}`,
-                  stationId: msg.stationId,
-                  stationCode: String(msg.stationId || 'NDLS').toUpperCase(),
-                  text: String(msg.text || '').slice(0, 200),
-                  timestampReal: Date.now(),
-                },
-                actor: self.name,
-              },
-              ws
-            );
+          case 'announcement': {
+            const stationId = String(msg.stationId || '');
+            const text = String(msg.text || '').trim().slice(0, 200);
+            if (!text) break;
+            activeRoom.simulation.announceAtStation(stationId, text);
+            const event = {
+              id: `ann-net-${Date.now()}`,
+              stationId,
+              stationCode: stationId.toUpperCase(),
+              text,
+              timestampReal: Date.now(),
+            };
+            broadcast(activeRoom, { type: 'announcement', event, actor: self.name }, ws);
             break;
+          }
 
-          case 'train_control':
-            broadcast(
-              activeRoom,
-              {
-                type: 'train_control',
-                trainId: msg.trainId,
-                patch: {
-                  throttleNotch: msg.throttleNotch,
-                  brakePercent: msg.brakePercent,
-                  emergencyBrake: msg.emergencyBrake,
-                  guardReady: msg.guardReady,
-                  heldByControl: msg.heldByControl,
-                },
-                actor: self.name,
-              },
-              ws
-            );
+          case 'train_control': {
+            const trainId = String(msg.trainId || '');
+            const train = activeRoom.simulation.trains.find((item) => item.id === trainId);
+            if (!train) break;
+            const patch: Record<string, unknown> = {};
+            if (typeof msg.throttleNotch === 'number') {
+              train.throttleNotch = Math.max(0, Math.min(8, Math.round(msg.throttleNotch)));
+              patch.throttleNotch = train.throttleNotch;
+              train.isPlayerControlled = true;
+            }
+            if (typeof msg.brakePercent === 'number') {
+              train.brakePercent = Math.max(0, Math.min(100, msg.brakePercent));
+              patch.brakePercent = train.brakePercent;
+              train.isPlayerControlled = true;
+            }
+            if (typeof msg.emergencyBrake === 'boolean') {
+              train.emergencyBrake = msg.emergencyBrake;
+              patch.emergencyBrake = train.emergencyBrake;
+              train.isPlayerControlled = true;
+            }
+            if (msg.reverser === 1 || msg.reverser === 0 || msg.reverser === -1) {
+              train.reverser = msg.reverser;
+              patch.reverser = train.reverser;
+              train.isPlayerControlled = true;
+            }
+            for (const key of ['headlightOn', 'wipersOn', 'pantographUp', 'sanderOn', 'doorsOpen'] as const) {
+              if (typeof msg[key] === 'boolean') {
+                train[key] = msg[key];
+                patch[key] = msg[key];
+                if (key !== 'doorsOpen') train.isPlayerControlled = true;
+              }
+            }
+            if (typeof msg.heldByControl === 'boolean') {
+              train.heldByControl = msg.heldByControl;
+              patch.heldByControl = train.heldByControl;
+            }
+            if (msg.guardReady === true) {
+              if (!activeRoom.simulation.dispatchFromGuard(trainId)) break;
+              patch.guardReady = true;
+            }
+            broadcast(activeRoom, { type: 'train_control', trainId, patch, actor: self.name }, ws);
             break;
+          }
 
           case 'train_sync':
-            broadcast(
-              activeRoom,
-              {
-                type: 'train_sync',
-                trainId: msg.trainId,
-                patch: {
-                  z: msg.z,
-                  speedMps: msg.speedMps,
-                  throttleNotch: msg.throttleNotch,
-                  brakePercent: msg.brakePercent,
-                  doorsOpen: msg.doorsOpen,
-                  pantographUp: msg.pantographUp,
-                  trackLine: msg.trackLine,
-                },
-                actor: self.name,
-              },
-              ws
-            );
+            // Client-authored positions are deliberately ignored. Train
+            // movement is calculated by the room simulation on the server.
+            break;
+
+          case 'guard_checklist':
+            activeRoom.simulation.updateGuardChecklist(String(msg.trainId), msg.patch || {});
+            break;
+
+          case 'tte_action':
+            activeRoom.simulation.inspectPassenger(String(msg.passengerId), msg.action);
+            break;
+
+          case 'tte_enquiry':
+            activeRoom.simulation.answerPassengerEnquiry(String(msg.passengerId));
+            break;
+
+          case 'loco_model': {
+            const train = activeRoom.simulation.trains.find((item) => item.id === String(msg.trainId));
+            if (train && typeof msg.model === 'string') {
+              train.locoModel = msg.model;
+            }
+            break;
+          }
+
+          case 'time_scale':
+            if (typeof msg.timeScale === 'number') {
+              activeRoom.simulation.timeScale = Math.max(0.25, Math.min(8, msg.timeScale));
+            }
+            break;
+
+          case 'set_sim_time':
+            if (typeof msg.simTimeMinutes === 'number') {
+              activeRoom.simulation.simTimeMinutes = Math.max(0, Math.min(1439.99, msg.simTimeMinutes));
+            }
             break;
 
           case 'weather':
+            if (!['clear', 'rain', 'fog', 'storm'].includes(msg.weather)) break;
             activeRoom.weather = msg.weather;
+            activeRoom.simulation.weather = msg.weather;
             broadcast(activeRoom, { type: 'weather', weather: msg.weather, actor: self.name }, ws);
             break;
 
           case 'global_hold':
             activeRoom.globalHold = Boolean(msg.hold);
+            activeRoom.simulation.globalHold = activeRoom.globalHold;
             broadcast(
               activeRoom,
               { type: 'global_hold', hold: activeRoom.globalHold, actor: self.name },
