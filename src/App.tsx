@@ -670,15 +670,16 @@ export default function App() {
           onSelectTrain={handleSelectTrain}
           onChangeLocoModel={handleChangeLocoModel}
           onRequestGuardDispatch={() => {
-            audioRef.current?.playGuardWhistle();
-            simRef.current?.dispatchFromGuard(activeTrain.id);
+            const request = `Loco Pilot ${playerName} requests Guard All-Right for train ${activeTrain.number}. Please complete the departure checklist.`;
+            simRef.current?.addRadioMessage(playerName, role, request);
             netRef.current?.send({
-              type: 'train_control',
-              trainId: activeTrain.id,
-              guardReady: true,
+              type: 'chat',
+              text: request,
+              channel: 'CORRIDOR',
+              timestampSimMin: simRef.current?.simTimeMinutes,
             });
             setSnapshot(simRef.current!.getSnapshot());
-            showToast(`Guard All-Right received for ${activeTrain.number}. Clear to depart.`);
+            showToast('Guard requested. The Guard must complete the readiness checklist before departure.');
           }}
         />
       )}
@@ -706,15 +707,19 @@ export default function App() {
             setSnapshot(simRef.current!.getSnapshot());
           }}
           onDispatch={() => {
+            const dispatched = simRef.current?.dispatchFromGuard(activeTrain.id) ?? false;
+            if (!dispatched) {
+              showToast('Dispatch refused: complete all checks, close the doors and stop at a station.');
+              return;
+            }
             audioRef.current?.playGuardWhistle();
-            simRef.current?.dispatchFromGuard(activeTrain.id);
             netRef.current?.send({
               type: 'train_control',
               trainId: activeTrain.id,
               guardReady: true,
             });
             setSnapshot(simRef.current!.getSnapshot());
-            showToast(`All-Right flag shown! ${activeTrain.number} cleared for departure.`);
+            showToast(`Guard All-Right confirmed for ${activeTrain.number}.`);
           }}
           onSendRadio={handleSendRadio}
         />
