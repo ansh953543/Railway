@@ -26,7 +26,7 @@ export const StationMasterPanel: React.FC<StationMasterPanelProps> = ({
   onToggleHoldTrain,
   onAnnounce,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 768px)').matches);
   const [paText, setPaText] = useState('');
   const station = STATIONS.find((s) => s.id === stationId) ?? STATIONS[0];
   const crowd = snapshot.stations.find((s) => s.stationId === station.id);
