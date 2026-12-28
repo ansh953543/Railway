@@ -253,3 +253,26 @@ test('player-driven train records timetable arrival and departure', () => {
   assert.ok((stop.actualDepartureMin ?? 0) >= 510);
   assert.equal(train.nextStopIndex, 1);
 });
+
+test('player train cannot depart a station before Guard readiness is confirmed', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+
+  train.z = 552;
+  train.currentStationId = 'ndls';
+  train.isPlayerControlled = true;
+  train.guardReady = false;
+  train.doorsOpen = false;
+  train.throttleNotch = 8;
+  train.brakePercent = 0;
+  train.speedMps = 0;
+
+  for (let frame = 0; frame < 20; frame += 1) sim.step(0.05);
+  assert.equal(train.speedMps, 0, 'Train must remain stopped until Guard readiness');
+
+  train.guardReady = true;
+  train.brakePercent = 0;
+  train.throttleNotch = 8;
+  for (let frame = 0; frame < 20; frame += 1) sim.step(0.05);
+  assert.ok(train.speedMps > 0, 'Train may move after Guard readiness is confirmed');
+});
