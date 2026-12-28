@@ -376,8 +376,9 @@ async function startServer() {
             );
             break;
         }
-      } catch {
-        // Ignore malformed packets safely
+      } catch (error) {
+        // Keep malformed packets isolated while preserving diagnostics for CI.
+        console.error('WebSocket message rejected:', error);
       }
     });
 
