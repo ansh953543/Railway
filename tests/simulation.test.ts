@@ -223,3 +223,33 @@ test('AI train waits for its scheduled departure after completing dwell', () => 
   assert.equal(stop.departed, true, 'Train should depart once dwell and timetable conditions are satisfied');
   assert.equal(train.doorsOpen, false);
 });
+
+test('player-driven train records timetable arrival and departure', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const stop = train.timetable[0];
+
+  train.z = 552;
+  train.speedMps = 0;
+  train.throttleNotch = 0;
+  train.brakePercent = 45;
+  train.doorsOpen = true;
+  train.guardReady = true;
+  train.isPlayerControlled = true;
+  stop.actualArrivalMin = undefined;
+  stop.actualDepartureMin = undefined;
+  stop.departed = false;
+  sim.simTimeMinutes = 510;
+
+  sim.step(0.05);
+  assert.equal(stop.actualArrivalMin, 510);
+
+  train.doorsOpen = false;
+  train.brakePercent = 0;
+  train.throttleNotch = 3;
+  for (let frame = 0; frame < 40; frame += 1) sim.step(0.05);
+
+  assert.equal(stop.departed, true);
+  assert.ok((stop.actualDepartureMin ?? 0) >= 510);
+  assert.equal(train.nextStopIndex, 1);
+});
