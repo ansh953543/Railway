@@ -152,7 +152,7 @@ test('AI train stops before a red signal instead of passing it at speed', () => 
     sim.step(0.05);
   }
 
-  assert.ok(train.z < signal.z - 4, 'AI train must remain behind the red signal');
+  assert.ok(train.z < signal.z - 4, `AI train passed red signal: z=${train.z.toFixed(1)}, speed=${train.speedMps.toFixed(2)}, status=${train.status}, next=${train.nextSignalId}, nextAspect=${train.nextSignalAspect}, signalAspect=${signal.aspect}, override=${signal.manualOverride}`);
   assert.ok(Math.abs(train.speedMps) < 0.6, 'AI train must come to a stop');
   assert.equal(train.status, 'HELD_AT_SIGNAL');
 });
