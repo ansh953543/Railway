@@ -20,7 +20,7 @@ export const GuardPanel: React.FC<GuardPanelProps> = ({
   onDispatch,
   onSendRadio,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 768px)').matches);
   const kmh = Math.round(Math.abs(train.speedMps) * 3.6);
   const cl = train.guardChecklist;
   const allChecked =

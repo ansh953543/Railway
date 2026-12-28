@@ -187,7 +187,7 @@ export const LocoPilotDock: React.FC<LocoPilotDockProps> = ({
   onChangeLocoModel,
   onRequestGuardDispatch,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 768px)').matches);
   const speedKmh = Math.round(Math.abs(train.speedMps) * 3.6);
   const isOverSpeed = speedKmh > train.currentSpeedLimitKmh;
   const spec = LOCO_SPECS[train.locoModel];

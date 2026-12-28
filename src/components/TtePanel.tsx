@@ -25,7 +25,7 @@ export const TtePanel: React.FC<TtePanelProps> = ({
   onInspect,
   onAnswerEnquiry,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 768px)').matches);
   const [coachFilter, setCoachFilter] = useState('ALL');
   const coaches = ['ALL', 'A1', 'B1', 'B2', 'SLR'];
 
