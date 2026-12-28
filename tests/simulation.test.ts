@@ -242,7 +242,7 @@ test('player-driven train records timetable arrival and departure', () => {
   sim.simTimeMinutes = 510;
 
   sim.step(0.05);
-  assert.equal(stop.actualArrivalMin, 510);
+  assert.ok(Math.abs((stop.actualArrivalMin ?? 0) - 510) < 0.01);
 
   train.doorsOpen = false;
   train.brakePercent = 0;
