@@ -231,8 +231,14 @@ async function startServer() {
             }
             const signalId = String(msg.signalId || '');
             const override = msg.override;
-            if (!['auto', 'hold_red', 'force_green'].includes(override)) break;
-            if (!activeRoom.simulation.setSignalOverride(signalId, override)) break;
+            if (!['auto', 'hold_red', 'force_green'].includes(override)) {
+              denyAction(ws, 'signal_override', 'Unknown signal override command.');
+              break;
+            }
+            if (!activeRoom.simulation.setSignalOverride(signalId, override)) {
+              denyAction(ws, 'signal_override', 'Signal cannot be cleared while its protected block or approach is occupied.');
+              break;
+            }
             activeRoom.signalOverrides[signalId] = override;
             broadcast(
               activeRoom,
@@ -378,13 +384,18 @@ async function startServer() {
               break;
             }
             const source = msg.patch || {};
-            const patch = {
-              brakesTested: typeof source.brakesTested === 'boolean' ? source.brakesTested : undefined,
-              doorsClosed: typeof source.doorsClosed === 'boolean' ? source.doorsClosed : undefined,
-              tailLampLit: typeof source.tailLampLit === 'boolean' ? source.tailLampLit : undefined,
-              lineClearConfirmed: typeof source.lineClearConfirmed === 'boolean' ? source.lineClearConfirmed : undefined,
-              boardingComplete: typeof source.boardingComplete === 'boolean' ? source.boardingComplete : undefined,
-            };
+            const patch: {
+              brakesTested?: boolean;
+              doorsClosed?: boolean;
+              tailLampLit?: boolean;
+              lineClearConfirmed?: boolean;
+              boardingComplete?: boolean;
+            } = {};
+            if (typeof source.brakesTested === 'boolean') patch.brakesTested = source.brakesTested;
+            if (typeof source.doorsClosed === 'boolean') patch.doorsClosed = source.doorsClosed;
+            if (typeof source.tailLampLit === 'boolean') patch.tailLampLit = source.tailLampLit;
+            if (typeof source.lineClearConfirmed === 'boolean') patch.lineClearConfirmed = source.lineClearConfirmed;
+            if (typeof source.boardingComplete === 'boolean') patch.boardingComplete = source.boardingComplete;
             activeRoom.simulation.updateGuardChecklist(trainId, patch);
             break;
           }
