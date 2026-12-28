@@ -86,3 +86,47 @@ test('signal cannot be forced green when its protected block is occupied', () =>
   assert.equal(sim.setSignalOverride(occupiedSignal.id, 'force_green'), false);
   assert.equal(occupiedSignal.aspect, 'red');
 });
+
+test('a forced-green signal returns to automatic protection when its block becomes occupied', () => {
+  const sim = new RailwaySimulation();
+  const clearSignal = sim.signals.find((signal) => signal.autoAspect === 'green' && !signal.occupiedByTrainId);
+  assert.ok(clearSignal, 'Expected a clear signal for the initial override');
+
+  assert.equal(sim.setSignalOverride(clearSignal.id, 'force_green'), true);
+  assert.equal(clearSignal.aspect, 'green');
+
+  const train = sim.trains[0];
+  train.trackLine = clearSignal.trackLine;
+  train.direction = clearSignal.trackLine === 'UP_MAIN' ? 1 : -1;
+  train.z = (clearSignal.z + clearSignal.blockEndZ) / 2;
+  train.speedMps = 0;
+  train.throttleNotch = 0;
+  train.isPlayerControlled = true;
+
+  sim.step(0.05);
+  assert.equal(clearSignal.autoAspect, 'red');
+  assert.equal(clearSignal.manualOverride, 'auto');
+  assert.equal(clearSignal.aspect, 'red');
+});
+
+test('AI train applies an early braking curve before a red signal', () => {
+  const sim = new RailwaySimulation();
+  const train = sim.trains.find((item) => item.id === 't-12951')!;
+  const signal = sim.signals.find((item) => item.id === 'SIG-U2')!;
+
+  train.trackLine = 'UP_MAIN';
+  train.direction = 1;
+  train.z = 450;
+  train.speedMps = 20;
+  train.throttleNotch = 7;
+  train.brakePercent = 0;
+  train.doorsOpen = false;
+  train.isPlayerControlled = false;
+  train.guardReady = true;
+
+  assert.equal(sim.setSignalOverride(signal.id, 'hold_red'), true);
+  sim.step(0.05);
+
+  assert.equal(train.throttleNotch, 0);
+  assert.ok(train.brakePercent > 0, 'AI should begin braking before reaching the red signal');
+});
