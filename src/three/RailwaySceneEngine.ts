@@ -215,6 +215,29 @@ export class RailwaySceneEngine {
     highway.receiveShadow = true;
     this.scene.add(highway);
 
+    // Road shoulders and broken centre markings give the parallel highway a
+    // believable scale reference without adding expensive individual meshes.
+    const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x8b887e, roughness: 0.96 });
+    [-4.55, 4.55].forEach((x) => {
+      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, CORRIDOR_LENGTH + 400), shoulderMat);
+      shoulder.position.set(62 + x, 0.075, CORRIDOR_LENGTH / 2);
+      this.scene.add(shoulder);
+    });
+    const roadMarkMat = new THREE.MeshBasicMaterial({ color: 0xd7d2bd });
+    const roadMarks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.025, 5.5), roadMarkMat, Math.ceil((CORRIDOR_LENGTH + 300) / 18));
+    let roadMarkIndex = 0;
+    for (let z = -120; z < CORRIDOR_LENGTH + 180; z += 18) {
+      this.dummyObj.position.set(62, 0.075, z);
+      this.dummyObj.rotation.set(0, 0, 0);
+      this.dummyObj.scale.set(1, 1, 1);
+      this.dummyObj.updateMatrix();
+      roadMarks.setMatrixAt(roadMarkIndex++, this.dummyObj.matrix);
+    }
+    roadMarks.count = roadMarkIndex;
+    roadMarks.instanceMatrix.needsUpdate = true;
+    roadMarks.computeBoundingSphere();
+    this.scene.add(roadMarks);
+
     const { map: ballastMap, bumpMap: ballastBump } = createBallastTextures(this.maxAniso);
     const ballastMat = new THREE.MeshStandardMaterial({
       map: ballastMap,
@@ -375,7 +398,7 @@ export class RailwaySceneEngine {
     const treeCount = 290;
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 4.2, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f3a2e, roughness: 0.92 });
-    const canopyGeo = new THREE.IcosahedronGeometry(2.7, 1);
+    const canopyGeo = new THREE.SphereGeometry(1, 12, 9);
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0x4c6b3b, roughness: 0.88 });
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
@@ -398,8 +421,8 @@ export class RailwaySceneEngine {
       this.dummyObj.updateMatrix();
       trunks.setMatrixAt(placed, this.dummyObj.matrix);
 
-      this.dummyObj.position.set(x, 5.1 * s, z);
-      this.dummyObj.scale.set(s * (1.05 + Math.random() * 0.35), s * 0.82, s * (1.05 + Math.random() * 0.35));
+      this.dummyObj.position.set(x, 5.0 * s, z);
+      this.dummyObj.scale.set(s * (2.05 + Math.random() * 0.55), s * (1.45 + Math.random() * 0.28), s * (1.95 + Math.random() * 0.5));
       this.dummyObj.updateMatrix();
       canopies.setMatrixAt(placed, this.dummyObj.matrix);
 
