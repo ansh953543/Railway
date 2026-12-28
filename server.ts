@@ -14,6 +14,9 @@ interface RoomPlayer {
   stationId: string;
   trainId: string;
   lastSeen: number;
+  rateWindowStart: number;
+  rateCount: number;
+  lastChatAt: number;
   ws: WebSocket;
 }
 
@@ -128,9 +131,9 @@ simulationTicker.unref?.();
 async function startServer() {
   const app = express();
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 
-  app.use(express.json());
+  app.use(express.json({ limit: '32kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -151,10 +154,26 @@ async function startServer() {
         const msg = JSON.parse(String(data));
         if (msg.type === 'join') {
           if (activeRoom) {
-            activeRoom.players.delete(playerId);
-            broadcast(activeRoom, { type: 'players', players: publicPlayers(activeRoom) });
+            const previousRoom = activeRoom;
+            const previousPlayer = previousRoom.players.get(playerId);
+            previousRoom.players.delete(playerId);
+            if (previousPlayer?.role === 'loco_pilot') releaseLocoControl(previousRoom, previousPlayer.trainId);
+            broadcast(previousRoom, { type: 'players', players: publicPlayers(previousRoom) });
+            if (previousRoom.players.size === 0) rooms.delete(previousRoom.id);
           }
-          activeRoom = getOrCreateRoom(String(msg.roomId || 'IR-MAIN'));
+
+          const safeRoomId = String(msg.roomId || 'IR-MAIN').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'IR-MAIN';
+          if (!rooms.has(safeRoomId) && rooms.size >= 100) {
+            denyAction(ws, 'join', 'The server is currently at its room limit. Try again shortly.');
+            ws.close(1013, 'Room limit reached');
+            return;
+          }
+          activeRoom = getOrCreateRoom(safeRoomId);
+          if (activeRoom.players.size >= 24) {
+            denyAction(ws, 'join', 'This room is full. Join another room or try again later.');
+            ws.close(1008, 'Room is full');
+            return;
+          }
           const player: RoomPlayer = {
             id: playerId,
             name: String(msg.player?.name || 'Rail Crew').slice(0, 28),
@@ -162,6 +181,9 @@ async function startServer() {
             stationId: String(msg.player?.stationId || 'ndls'),
             trainId: String(msg.player?.trainId || 't-12951'),
             lastSeen: Date.now(),
+            rateWindowStart: Date.now(),
+            rateCount: 0,
+            lastChatAt: 0,
             ws,
           };
           activeRoom.players.set(playerId, player);
@@ -187,7 +209,17 @@ async function startServer() {
         if (!activeRoom) return;
         const self = activeRoom.players.get(playerId);
         if (!self) return;
-        self.lastSeen = Date.now();
+        const now = Date.now();
+        self.lastSeen = now;
+        if (now - self.rateWindowStart >= 1000) {
+          self.rateWindowStart = now;
+          self.rateCount = 0;
+        }
+        self.rateCount += 1;
+        if (self.rateCount > 80) {
+          denyAction(ws, 'rate_limit', 'Too many commands in a short time. Please slow down.');
+          return;
+        }
 
         switch (msg.type) {
           case 'presence': {
@@ -206,6 +238,11 @@ async function startServer() {
           }
 
           case 'chat': {
+            if (now - self.lastChatAt < 350) {
+              denyAction(ws, 'chat', 'Please wait a moment before sending another message.');
+              break;
+            }
+            self.lastChatAt = now;
             const text = String(msg.text || '').trim().slice(0, 240);
             if (!text) break;
             const chatMsg = {
