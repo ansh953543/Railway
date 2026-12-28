@@ -5,6 +5,7 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { RailwaySimulation } from './src/simulation/RailwaySimulation';
+import { LOCO_SPECS } from './src/simulation/worldNetwork';
 
 interface RoomPlayer {
   id: string;
@@ -78,6 +79,22 @@ function broadcast(room: RoomState, payload: unknown, exclude?: WebSocket) {
   }
 }
 
+function releaseLocoControl(room: RoomState, trainId: string, exceptPlayerId?: string) {
+  const stillAssigned = Array.from(room.players.values()).some(
+    (player) => player.id !== exceptPlayerId && player.role === 'loco_pilot' && player.trainId === trainId
+  );
+  if (!stillAssigned) {
+    const train = room.simulation.trains.find((item) => item.id === trainId);
+    if (train) train.isPlayerControlled = false;
+  }
+}
+
+function assignLocoControl(room: RoomState, player: RoomPlayer) {
+  if (player.role !== 'loco_pilot') return;
+  const train = room.simulation.trains.find((item) => item.id === player.trainId);
+  if (train) train.isPlayerControlled = true;
+}
+
 const simulationTicker = setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
@@ -139,10 +156,7 @@ async function startServer() {
             ws,
           };
           activeRoom.players.set(playerId, player);
-          if (player.role === 'loco_pilot') {
-            const controlledTrain = activeRoom.simulation.trains.find((train) => train.id === player.trainId);
-            if (controlledTrain) controlledTrain.isPlayerControlled = true;
-          }
+          assignLocoControl(activeRoom, player);
 
           ws.send(
             JSON.stringify({
@@ -167,12 +181,20 @@ async function startServer() {
         self.lastSeen = Date.now();
 
         switch (msg.type) {
-          case 'presence':
+          case 'presence': {
+            const previousRole = self.role;
+            const previousTrainId = self.trainId;
             if (msg.player?.role) self.role = String(msg.player.role);
             if (msg.player?.stationId) self.stationId = String(msg.player.stationId);
             if (msg.player?.trainId) self.trainId = String(msg.player.trainId);
+
+            if (previousRole === 'loco_pilot' && (self.role !== 'loco_pilot' || previousTrainId !== self.trainId)) {
+              releaseLocoControl(activeRoom, previousTrainId, self.id);
+            }
+            if (self.role === 'loco_pilot') assignLocoControl(activeRoom, self);
             broadcast(activeRoom, { type: 'players', players: publicPlayers(activeRoom) });
             break;
+          }
 
           case 'chat': {
             const text = String(msg.text || '').trim().slice(0, 240);
@@ -301,8 +323,26 @@ async function startServer() {
 
           case 'loco_model': {
             const train = activeRoom.simulation.trains.find((item) => item.id === String(msg.trainId));
-            if (train && typeof msg.model === 'string') {
-              train.locoModel = msg.model;
+            const model = msg.model as keyof typeof LOCO_SPECS;
+            if (train && Object.prototype.hasOwnProperty.call(LOCO_SPECS, model)) {
+              train.locoModel = model;
+              train.maxSpeedKmh = LOCO_SPECS[model].maxSpeedKmh;
+              train.pantographUp = LOCO_SPECS[model].type !== 'Diesel';
+              if (model === 'VB-200') {
+                train.coachStyle = 'VANDE_BHARAT';
+                train.isFreight = false;
+              } else if (model === 'WAG-9') {
+                train.coachStyle = 'FREIGHT';
+                train.isFreight = true;
+                train.doorsOpen = false;
+                train.passengersOnboard = 0;
+              } else if (model === 'WDP-4D') {
+                train.coachStyle = 'ICF_BLUE';
+                train.isFreight = false;
+              } else {
+                train.coachStyle = 'LHB_RAJDHANI';
+                train.isFreight = false;
+              }
             }
             break;
           }
@@ -343,7 +383,11 @@ async function startServer() {
 
     ws.on('close', () => {
       if (activeRoom) {
+        const departing = activeRoom.players.get(playerId);
         activeRoom.players.delete(playerId);
+        if (departing?.role === 'loco_pilot') {
+          releaseLocoControl(activeRoom, departing.trainId);
+        }
         broadcast(activeRoom, { type: 'players', players: publicPlayers(activeRoom) });
         if (activeRoom.players.size === 0) {
           rooms.delete(activeRoom.id);
