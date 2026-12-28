@@ -476,11 +476,14 @@ export class RailwaySceneEngine {
     const treeCount = 290;
     const trunkGeo = new THREE.CylinderGeometry(0.28, 0.44, 4.2, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4f3a2e, roughness: 0.92 });
-    const canopyGeo = new THREE.SphereGeometry(1, 12, 9);
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x4c6b3b, roughness: 0.88 });
+    const canopyGeo = new THREE.SphereGeometry(1, 14, 10);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x4c6b3b, roughness: 0.92 });
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-    const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount);
+    // Three overlapping foliage crowns replace the single repeated lollipop
+    // canopy. Instancing keeps the richer silhouette inexpensive on phones.
+    const canopyClumpsPerTree = 3;
+    const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCount * canopyClumpsPerTree);
 
     let placed = 0;
     const colorTmp = new THREE.Color();
@@ -499,17 +502,35 @@ export class RailwaySceneEngine {
       this.dummyObj.updateMatrix();
       trunks.setMatrixAt(placed, this.dummyObj.matrix);
 
-      this.dummyObj.position.set(x, 5.0 * s, z);
-      this.dummyObj.scale.set(s * (2.05 + Math.random() * 0.55), s * (1.45 + Math.random() * 0.28), s * (1.95 + Math.random() * 0.5));
-      this.dummyObj.updateMatrix();
-      canopies.setMatrixAt(placed, this.dummyObj.matrix);
-
-      colorTmp.setHSL(0.24 + (Math.random() - 0.5) * 0.08, 0.28 + Math.random() * 0.14, 0.24 + Math.random() * 0.14);
-      canopies.setColorAt(placed, colorTmp);
+      for (let crown = 0; crown < canopyClumpsPerTree; crown += 1) {
+        const angle = (crown / canopyClumpsPerTree) * Math.PI * 2 + Math.random() * 0.45;
+        const radius = 0.52 + Math.random() * 0.28;
+        const crownScale = s * (0.92 + Math.random() * 0.34);
+        this.dummyObj.position.set(
+          x + Math.cos(angle) * radius * s,
+          4.85 * s + (crown === 1 ? 0.5 * s : 0),
+          z + Math.sin(angle) * radius * s
+        );
+        this.dummyObj.scale.set(
+          crownScale * (1.15 + Math.random() * 0.25),
+          crownScale * (0.92 + Math.random() * 0.22),
+          crownScale * (1.12 + Math.random() * 0.24)
+        );
+        this.dummyObj.rotation.set(0, angle, 0);
+        this.dummyObj.updateMatrix();
+        const canopyIndex = placed * canopyClumpsPerTree + crown;
+        canopies.setMatrixAt(canopyIndex, this.dummyObj.matrix);
+        colorTmp.setHSL(
+          0.235 + (Math.random() - 0.5) * 0.075,
+          0.28 + Math.random() * 0.16,
+          0.22 + Math.random() * 0.15
+        );
+        canopies.setColorAt(canopyIndex, colorTmp);
+      }
       placed++;
     }
     trunks.count = placed;
-    canopies.count = placed;
+    canopies.count = placed * canopyClumpsPerTree;
     trunks.instanceMatrix.needsUpdate = true;
     canopies.instanceMatrix.needsUpdate = true;
     if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
