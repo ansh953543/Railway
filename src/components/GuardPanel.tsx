@@ -104,7 +104,9 @@ export const GuardPanel: React.FC<GuardPanelProps> = ({
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               <button
                 onClick={onDispatch}
-                className={`flex min-h-[40px] items-center gap-2 rounded-[2px] border px-4 py-2 font-mono-nums text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                disabled={!allChecked || kmh > 1 || train.doorsOpen || !train.currentStationId}
+                title={!allChecked ? 'Complete every readiness check first.' : kmh > 1 || train.doorsOpen ? 'Stop the train and close all doors before dispatch.' : 'Confirm Guard All-Right.'}
+                className={`flex min-h-[40px] items-center gap-2 rounded-[2px] border px-4 py-2 font-mono-nums text-[10px] font-bold uppercase tracking-wider transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   allChecked
                     ? 'border-emerald-500 bg-emerald-700 text-white hover:bg-emerald-600'
                     : 'border-amber-500 bg-amber-600 text-[#080c11] hover:bg-amber-500'
