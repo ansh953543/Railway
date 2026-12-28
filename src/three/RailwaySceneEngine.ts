@@ -952,7 +952,7 @@ export class RailwaySceneEngine {
   private updateCamera(snap: SimulationSnapshot, dt: number, immediate = false) {
     const train = snap.trains.find((t) => t.id === this.focusTrainId) ?? snap.trains[0];
     const station = getStationById(this.focusStationId) ?? STATIONS[0];
-    const tx = getTrackX(train.trackLine);
+    const tx = this.getTrainRenderX(train);
     const dir = train.direction;
 
     if (this.cameraMode === 'cab') {
