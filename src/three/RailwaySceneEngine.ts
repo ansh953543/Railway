@@ -355,8 +355,8 @@ export class RailwaySceneEngine {
       });
       const dx = toX - fromX;
       const divergeYaw = direction === 1
-        ? Math.atan2(dx, bladeLength)
-        : -Math.atan2(dx, bladeLength);
+        ? Math.atan2(dx, 52)
+        : -Math.atan2(dx, 52);
       this.scene.add(group);
       this.turnoutHandles.push({
         stationId, loopTrack, direction, entry, group, divergeYaw, currentYaw: 0,
