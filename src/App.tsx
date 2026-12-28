@@ -95,6 +95,18 @@ export default function App() {
   }
 
   const [snapshot, setSnapshot] = useState<SimulationSnapshot>(() => simRef.current!.getSnapshot());
+  const applyNetworkSnapshot = (incoming: SimulationSnapshot) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const previousModels = new Map(sim.trains.map((train) => [train.id, train.locoModel]));
+    sim.applySnapshot(incoming);
+    for (const train of sim.trains) {
+      if (previousModels.get(train.id) !== train.locoModel) {
+        engineRef.current?.rebuildTrain(train);
+      }
+    }
+    setSnapshot(sim.getSnapshot());
+  };
 
   // Initialize Audio + Multiplayer + Three.js Engine once
   useEffect(() => {
@@ -109,18 +121,14 @@ export default function App() {
         switch (msg.type) {
           case 'welcome':
             setOnlinePlayers(msg.players);
-            sim.applySnapshot(msg.snapshot);
-            Object.entries(msg.signalOverrides).forEach(([sigId, ov]) => {
-              sim.setSignalOverride(sigId, ov);
-            });
+            applyNetworkSnapshot(msg.snapshot);
             msg.recentChat.forEach((m) => {
               sim.addRadioMessage(m.senderName, m.senderRole, m.text, m.channel, true);
             });
             setSnapshot(sim.getSnapshot());
             break;
           case 'snapshot':
-            sim.applySnapshot(msg.snapshot);
-            setSnapshot(sim.getSnapshot());
+            applyNetworkSnapshot(msg.snapshot);
             break;
           case 'players':
             setOnlinePlayers(msg.players);
